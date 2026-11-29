@@ -69,7 +69,8 @@ class _EqualizerSettingsPageState extends State<EqualizerSettingsPage> {
         ],
       ),
       body: ContentWidth(
-        child: (kIsWeb || !Platform.isAndroid)
+        // iOS 走软件 EQ（MTAudioProcessingTap），Android 走系统 audiofx
+        child: (kIsWeb || (!Platform.isAndroid && !Platform.isIOS))
           ? _buildUnsupportedPlatform(colorScheme)
           : ListenableBuilder(
               listenable: _eq,

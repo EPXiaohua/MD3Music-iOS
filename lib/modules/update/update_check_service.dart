@@ -74,8 +74,9 @@ class UpdateCheckService {
   /// [suppress] 为 true 时直接跳过（首次启动引导 / 用户协议未确认时不应打扰）。
   void scheduleStartupCheck({bool suppress = false}) {
     if (suppress) return;
-    // Release 资产只有 Android APK，其它平台检查无意义
-    if (kIsWeb || !Platform.isAndroid) return;
+    // Android 资产是上游安卓仓库的 APK；iOS 走移植仓库 EPXiaohua/MD3Music-iOS
+    // 发布的未签名 IPA——提醒后引导用户去 GitHub 下载，两端检查都有意义
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     Timer(startupDelay, () {
       // ignore: discarded_futures
       checkAndNotify();

@@ -5,6 +5,7 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/build_flags.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/services/folder_picker_service.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/layout/page_title_alignment.dart';
@@ -758,6 +759,18 @@ class _LibraryPageState extends State<LibraryPage>
 
             Future<void> addFolder() async {
               _dismissSearchFocus();
+              // 与安卓同一入口，仅底层不同：iOS 走文件夹授权（添加后自动重扫），
+              // 安卓走 SAF（手动点扫描生效）。
+              if (isIOSPlatform) {
+                final success = await provider.authorizeMusicFolder() != null;
+                if (success && ctx.mounted) {
+                  setModalState(() {});
+                  if (context.mounted) {
+                    showToast('已授权文件夹', long: true);
+                  }
+                }
+                return;
+              }
               // 先试系统 SAF 选择器，打不开（PICKER_UNAVAILABLE，TV 常见）才
               // 兜底内置目录选择弹层——见 [pickFolderTv]。
               final tvPath = await pickFolderTv(context, title: '选择扫描文件夹');
@@ -1059,7 +1072,8 @@ class _LibraryPageState extends State<LibraryPage>
           ),
           const Gap(AppSpacing.sm),
           Text(
-            '点击扫描按钮添加本地音乐',
+            // iOS 未授权过文件夹时，第一动作是授权（选完自动扫描）
+            isIOSPlatform ? '授权文件夹，自动扫描音乐' : '点击扫描按钮添加本地音乐',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
             ),
@@ -1068,9 +1082,15 @@ class _LibraryPageState extends State<LibraryPage>
           FilledButton.tonal(
             onPressed: () {
               _dismissSearchFocus();
-              context.read<LibraryProvider>().loadLocalMusic();
+              final provider = context.read<LibraryProvider>();
+              // iOS：呼出文件夹授权选择器，选完自动扫描
+              if (isIOSPlatform) {
+                provider.authorizeMusicFolder();
+              } else {
+                provider.loadLocalMusic();
+              }
             },
-            child: const Text('扫描音乐'),
+            child: Text(isIOSPlatform ? '授权文件夹' : '扫描音乐'),
           ),
         ],
       ),
