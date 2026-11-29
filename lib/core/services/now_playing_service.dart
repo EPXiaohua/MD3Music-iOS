@@ -119,6 +119,17 @@ class NowPlayingService {
     }
   }
 
+  /// 收藏态同步：控制中心/锁屏的收藏按钮（MPFeedbackCommand）实心/空心。
+  /// [favorited] = 当前歌曲已收藏。
+  Future<void> setFavorite(bool favorited) async {
+    if (!_initialized || !Platform.isIOS) return;
+    try {
+      await _channel.invokeMethod('setFavorite', <String, dynamic>{
+        'favorited': favorited,
+      });
+    } catch (_) {}
+  }
+
   /// 蓝牙歌词：把当前歌词行写入锁屏元数据（标题=歌词行，艺术家=「歌手 · 歌名」），
   /// 车载/带屏蓝牙设备经 AVRCP 读取显示。[lyric] 空串 = 间奏/占位，恢复真实身份。
   Future<void> updateBluetoothLyric(String lyric) async {

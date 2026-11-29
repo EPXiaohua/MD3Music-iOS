@@ -39,7 +39,20 @@ final class WidgetSync {
 
   private var channel: FlutterMethodChannel?
   private var themeColors: [String: Int] = [:]
-  private var lastState: [String: Any] = [:]
+  /// 最近一次推送的播放状态（内存缓存）。初始化时从 App Group 读回上一次
+  /// 进程写入的值：updateMusicWidgetTheme 会用 lastState 全量覆写状态，
+  /// 若从空 dict 起步（冷启动后主题推送先于播放状态推送），widget_state
+  /// 会被写成只剩 colors 的空状态 → 小组件显示「未在播放」。
+  private var lastState: [String: Any] = {
+    // 与 groupDefaults 同源：免费签名场景 App Group id 可能被改写，
+    // 读回时也要用 resolved id，否则读不到上次写入的状态。
+    guard
+      let defaults = UserDefaults(suiteName: WidgetSync.resolvedAppGroupId),
+      let data = defaults.data(forKey: "widget_state"),
+      let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else { return [:] }
+    return dict
+  }()
 
   private init() {}
 
@@ -286,13 +299,24 @@ final class WidgetSync {
   }
 
   /// 把待处理命令转发给 Dart 执行（播放/暂停、下一首）。
+  ///
+  /// 冷启动竞态：scene didActivate 早于 Dart 侧 PlayerProvider 注册
+  /// widgetCommand handler，此时 invoke 会收到 MethodNotImplemented——
+  /// 只有 Dart 成功消费后才删命令，失败（含未实现）留给下次回前台重试。
+  /// （旧实现先删后发，冷启动第一跳必丢命令，小组件点播放没反应。）
   private func forwardPendingCommand() {
-    // channel 未就绪时不能先删命令（invokeMethod 会丢）——留给下次回前台转发
     guard channel != nil, let defaults = groupDefaults,
       let action = defaults.string(forKey: Self.commandKey)
     else { return }
-    defaults.removeObject(forKey: Self.commandKey)
-    channel?.invokeMethod("widgetCommand", arguments: ["action": action])
+    channel?.invokeMethod("widgetCommand", arguments: ["action": action]) {
+      reply in
+      // reply 为 nil = Dart 成功消费（handler 返回 null）才删命令；
+      // 未注册 handler（NotImplemented）或通道异常都留在 App Group，
+      // 由下次回前台（scene didActivate）重试。
+      if reply == nil {
+        defaults.removeObject(forKey: Self.commandKey)
+      }
+    }
   }
 
   // MARK: - 小组件 URL scheme（iOS 15/16 无 AppIntent 的按钮路径）

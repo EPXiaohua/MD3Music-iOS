@@ -585,6 +585,13 @@ final class NowPlayingManager {
     case "clear":
       clear()
       result(nil)
+    case "setFavorite":
+      let favorited = (call.arguments as? [String: Any])?["favorited"] as? Bool ?? false
+      DispatchQueue.main.async {
+        // active = 已收藏（❤️ 实心）；false = 未收藏（♡ 空心）
+        MPRemoteCommandCenter.shared().likeCommand.isActive = favorited
+      }
+      result(nil)
     case "updateBluetoothLyric":
       let args = call.arguments as? [String: Any]
       let lyric = args?["lyric"] as? String ?? ""
@@ -773,12 +780,21 @@ final class NowPlayingManager {
       self?.sendCommand("seek", positionMs: Int(event.positionTime * 1000))
       return .success
     }
+    // 收藏（❤️）：MPFeedbackCommand 在控制中心/锁屏渲染爱心按钮，
+    // active 态由 Dart 侧随通知刷新推送（setFavorite）
+    center.likeCommand.addTarget { [weak self] _ in
+      self?.sendCommand("favorite")
+      return .success
+    }
     center.togglePlayPauseCommand.isEnabled = true
     center.playCommand.isEnabled = true
     center.pauseCommand.isEnabled = true
     center.nextTrackCommand.isEnabled = true
     center.previousTrackCommand.isEnabled = true
     center.changePlaybackPositionCommand.isEnabled = true
+    center.likeCommand.isEnabled = true
+    center.likeCommand.localizedTitle = "收藏"
+    center.likeCommand.localizedShortTitle = "收藏"
   }
 
   /// 命令回传 Dart：invokeMethod("command", {'action': ..., 'position': <ms>}).
@@ -1007,8 +1023,9 @@ final class LyricsPipManager: NSObject {
       }
     }
     lineWords = words
-    anchorPositionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
-    anchorUptime = ProcessInfo.processInfo.systemUptime
+    recalibrate(
+      positionMs: (args["positionMs"] as? NSNumber)?.doubleValue ?? 0,
+      uptime: ProcessInfo.processInfo.systemUptime)
     playing = args["playing"] as? Bool ?? false
     if lineStartMs != scrollLineStartMs {
       // 换行：滚动重置回贴左
@@ -1034,9 +1051,28 @@ final class LyricsPipManager: NSObject {
 
   // MARK: update（进度/播放状态校准，间奏与进度条推进用）
 
+  /// 进度校准去抖：Dart 位置流每次推送校准都可能带 ±几十~几百毫秒的相位
+  /// 抖动（位置源相位差 / 缓冲补偿估计），若每次都硬重锚，着色前沿的滚动
+  /// 目标会小幅回跳再被指数平滑拉回——表现为 PiP 歌词条「左右抽搐」。
+  /// - 小偏差（<600ms）：按 30% 低通渐进吸收，持续对齐真实进度且无可见跳变；
+  /// - 大偏差（≥600ms）：视为用户 seek / 真实跳变，立即重锚。
+  private func recalibrate(positionMs: Double, uptime: Double) {
+    if playing, anchorUptime > 0 {
+      let delta = positionMs - estimatedPositionMs
+      if abs(delta) < 600 {
+        anchorPositionMs = estimatedPositionMs + delta * 0.3
+        anchorUptime = uptime
+        return
+      }
+    }
+    anchorPositionMs = positionMs
+    anchorUptime = uptime
+  }
+
   private func update(_ args: [String: Any]) {
-    anchorPositionMs = (args["position"] as? NSNumber)?.doubleValue ?? 0
-    anchorUptime = ProcessInfo.processInfo.systemUptime
+    recalibrate(
+      positionMs: (args["position"] as? NSNumber)?.doubleValue ?? 0,
+      uptime: ProcessInfo.processInfo.systemUptime)
     playing = args["playing"] as? Bool ?? false
   }
 

@@ -7501,6 +7501,27 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   DateTime? _lastNowPlayingPositionUpdate;
 
+  /// 收藏集合监听是否已挂载（懒挂载：首个通知刷新时经全局 context 接入）。
+  bool _favoritesListenerAttached = false;
+
+  /// 收藏集合变化 → 刷新通知（Android 通知红心 / iOS 控制中心收藏按钮
+  /// 实心态）。app 内任意入口收藏/取消当前歌曲后，不依赖调用方显式
+  /// refreshNotification，监听器统一兜底刷新。
+  void _ensureFavoritesListener() {
+    if (_favoritesListenerAttached) return;
+    final ctx = appNavigatorKey.currentContext;
+    if (ctx == null) return;
+    try {
+      ctx.read<FavoritesProvider>().addListener(_onFavoritesChanged);
+      _favoritesListenerAttached = true;
+    } catch (_) {}
+  }
+
+  void _onFavoritesChanged() {
+    if (_isDisposed) return;
+    _updateNotification();
+  }
+
   /// iOS 锁屏进度同步：~1 秒节流。暂停时不推（暂停瞬间已由 playingStream
   /// 立即推送 rate=0 的最终状态，之后位置不再变化无需更新）。
   void _maybeUpdateNowPlayingPosition(Duration position) {
@@ -7540,6 +7561,23 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (positionMs != null) {
           seek(Duration(milliseconds: positionMs));
         }
+      case 'favorite':
+        unawaited(_toggleNowPlayingFavorite());
+    }
+  }
+
+  /// iOS 控制中心收藏按钮（MPFeedbackCommand likeCommand）：
+  /// 切换当前歌曲收藏态后整体刷新通知——红心态经 _pushNotification 回推
+  /// likeCommand.isActive，与 Android 通知红心同一条刷新链路。
+  Future<void> _toggleNowPlayingFavorite() async {
+    final ctx = appNavigatorKey.currentContext;
+    final song = _currentSong;
+    if (ctx == null || song == null) return;
+    try {
+      await ctx.read<FavoritesProvider>().toggleFavorite(song);
+      _updateNotification();
+    } catch (e) {
+      debugPrint('[PlayerProvider] NowPlaying favorite toggle failed: $e');
     }
   }
 
@@ -7638,6 +7676,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         isFavorited = ctx.read<FavoritesProvider>().isFavorite(song.id);
       }
     } catch (_) {}
+    // 收藏集合变化 → 统一刷新通知红心（Android 通知按钮 / iOS 控制中心
+    // likeCommand 实心态）。app 内任意入口收藏/取消都会走到这里。
+    _ensureFavoritesListener();
     _pushNotification(song, isFavorited);
     // 在线歌曲封面偶现失效：原生端每次临时用 HttpURLConnection 下载封面，
     // 覆盖网络波动/防泄漏链失败时 MediaSession 只剩 http ART_URI 而无 bitmap，
@@ -7717,6 +7758,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       artUri: artUrl,
       durationMs: _duration?.inMilliseconds,
     );
+    // 收藏按钮实心态随通知刷新同步（切歌/收藏切换都会走到 _updateNotification）
+    NowPlayingService.instance.setFavorite(isFavorited);
     MediaNotificationService.updateNotification(
       songId: song.id,
       // 使用 displayName 剥离 .mp3 等扩展名，与 _createAudioSource 行为保持一致
@@ -8284,6 +8327,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (_isDisposed) return;
     _logPlaybackResourceSnapshot();
     _isDisposed = true;
+    // 收藏集合监听：Provider 生命周期长于本对象，必须摘除
+    if (_favoritesListenerAttached) {
+      try {
+        final ctx = appNavigatorKey.currentContext;
+        if (ctx != null) {
+          ctx
+              .read<FavoritesProvider>()
+              .removeListener(_onFavoritesChanged);
+        }
+      } catch (_) {}
+      _favoritesListenerAttached = false;
+    }
     _idleKeepaliveStopTimer?.cancel();
     _idleKeepaliveStopTimer = null;
     _idleKeepaliveStopTimerGeneration++;
