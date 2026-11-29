@@ -7304,7 +7304,7 @@ class _SettingsPageState extends State<SettingsPage>
           // search: 项目地址 GitHub 开源 仓库 网页
           ListTile(
             title: const Text('项目地址'),
-            subtitle: const Text(updateProjectUrl),
+            subtitle: Text(updateProjectUrl),
             leading: const Icon(Icons.code),
             trailing: const Icon(Icons.open_in_new, size: 18),
             onTap: () => openUpdateWebPage(updateProjectUrl),
