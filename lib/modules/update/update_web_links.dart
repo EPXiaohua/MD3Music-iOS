@@ -3,7 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/utils/app_toast.dart';
 import 'github_release_client.dart';
 
-const updateProjectUrl =
+// owner/repo 是平台 getter（iOS 走移植仓库），不能进 const 表达式
+final updateProjectUrl =
     'https://github.com/${GithubReleaseClient.owner}/${GithubReleaseClient.repo}';
 const updateMirrorWebsiteUrl =
     'https://git.hiwiki.org/zh-CN/repo/zzyoxml/md3music';

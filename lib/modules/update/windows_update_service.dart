@@ -96,7 +96,7 @@ class WindowsUpdateService {
           cancelToken: cancelToken,
           onReceiveProgress: onProgress,
           options: Options(
-            headers: const {'User-Agent': GithubReleaseClient.userAgent},
+            headers: {'User-Agent': GithubReleaseClient.userAgent},
             receiveTimeout: const Duration(minutes: 10),
           ),
         );
