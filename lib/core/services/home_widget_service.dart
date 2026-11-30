@@ -1,4 +1,7 @@
 import 'package:flutter/foundation.dart';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 /// 桌面小组件服务：通过 MethodChannel 向原生 Android AppWidget 推送播放状态。
@@ -81,5 +84,13 @@ class HomeWidgetService {
       }
       return null;
     });
+    // 冷启动兜底：AppIntent 在后台拉起 app 时，命令可能早于本 handler
+    // 注册而转发失败（原生只在 scene 激活时转发一次）。handler 就绪后
+    // 主动请求原生重试，消化 App Group 里残留的命令——修复中号 FM 卡
+    // 冷启动点播放必须打开 app 才生效的问题。（仅 iOS 路径，Android
+    // 小组件命令走原生广播不经此通道。）
+    if (!kIsWeb && Platform.isIOS) {
+      _channel.invokeMethod('retryPendingCommand').catchError((_) {});
+    }
   }
 }

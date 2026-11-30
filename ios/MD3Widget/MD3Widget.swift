@@ -68,11 +68,20 @@ struct WidgetState {
     return s
   }
 
-  /// 当前实际进度（ms）：播放中按墙钟推进，暂停时静止
+  /// 当前实际进度（ms）：播放中按墙钟推进，暂停时静止。
+  /// 用 isEffectivelyPlaying 口径：主 app 被杀后进度也不能假走。
   var livePositionMs: Int {
-    guard isPlaying else { return positionMs }
+    guard isEffectivelyPlaying else { return positionMs }
     let elapsed = Int(Date().timeIntervalSince(updatedAt) * 1000)
     return min(positionMs + max(0, elapsed), max(durationMs, 1))
+  }
+
+  /// 渲染口径的播放态：主 app 被杀后无人再写状态，isPlaying 会滞留 true
+  /// （组件显示暂停图标、进度假走）。播放中 app 每 60s 心跳重写 updatedAt，
+  /// 超过 120s 未更新即判定播放已停，渲染翻回播放键。
+  var isEffectivelyPlaying: Bool {
+    guard isPlaying else { return false }
+    return Date().timeIntervalSince(updatedAt) < 120
   }
 
   /// 封面取色（对齐 Android CoverPlayerWidgetProvider 的 Palette 流程）：
@@ -367,8 +376,15 @@ struct MusicProvider: TimelineProvider {
     let entry = MusicEntry(
       date: Date(), state: WidgetState.load(), fm: WidgetFmState.load())
     // 单条 entry：进度由视图内 TimelineView 实时推进，状态更新由 app 主动
-    // reloadAllTimelines 驱动；atEnd 让系统在预算内重读最新状态
-    completion(Timeline(entries: [entry], policy: .atEnd))
+    // reloadAllTimelines 驱动；atEnd 让系统在预算内重读最新状态。
+    // 播放态滞留（主 app 被杀后 isPlaying 滞留 true 且无心跳）时改用
+    // .after 短期重载：陈旧窗口（120s）一过即自动翻回播放键。
+    let stalePlaying = entry.state.isPlaying
+      && Date().timeIntervalSince(entry.state.updatedAt) >= 120
+    let policy: TimelineReloadPolicy = stalePlaying
+      ? .after(Date().addingTimeInterval(90))
+      : .atEnd
+    completion(Timeline(entries: [entry], policy: policy))
   }
 }
 
@@ -690,7 +706,7 @@ struct MD3MusicWidgetView: View {
           .frame(width: 32, height: 32)
       }
       transportButton(action: "play_pause") {
-        Image(systemName: s.isPlaying ? "pause.fill" : "play.fill")
+        Image(systemName: s.isEffectivelyPlaying ? "pause.fill" : "play.fill")
           .font(.system(size: 16.8, weight: .semibold))
           .foregroundColor(Color(palette.onAccent))
           .frame(width: 40, height: 40)

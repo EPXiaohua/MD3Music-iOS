@@ -171,6 +171,12 @@ final class WidgetSync {
       }
       applyFmState(snapshot)
       result(nil)
+    case "retryPendingCommand":
+      // Dart 侧 widgetCommand handler 就绪后主动请求重试：冷启动（AppIntent
+      // 后台拉起 app）时命令可能早于 handler 注册而转发失败并留在 App
+      // Group，此时补一次转发，避免必须打开 app 才能触发播放。
+      forwardPendingCommand()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }

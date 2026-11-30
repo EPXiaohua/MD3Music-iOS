@@ -1070,10 +1070,19 @@ final class LyricsPipManager: NSObject {
   }
 
   private func update(_ args: [String: Any]) {
-    recalibrate(
-      positionMs: (args["position"] as? NSNumber)?.doubleValue ?? 0,
-      uptime: ProcessInfo.processInfo.systemUptime)
-    playing = args["playing"] as? Bool ?? false
+    let newPlaying = args["playing"] as? Bool ?? false
+    let positionMs = (args["position"] as? NSNumber)?.doubleValue ?? 0
+    let uptime = ProcessInfo.processInfo.systemUptime
+    if playing && !newPlaying {
+      // 播放→暂停边界：硬重锚到真实暂停位置。若沿用 30% 低通吸收，
+      // 暂停前的外推超前量会残留——着色停在前方约百 ms，直到暂停期
+      // 后续校准才弹回（用户看到的「暂停时歌词短暂前进然后自动恢复」）。
+      anchorPositionMs = positionMs
+      anchorUptime = uptime
+    } else {
+      recalibrate(positionMs: positionMs, uptime: uptime)
+    }
+    playing = newPlaying
   }
 
   // MARK: configure（外观：字号 / 行式 / 配色，设置页「设备歌词」下发）

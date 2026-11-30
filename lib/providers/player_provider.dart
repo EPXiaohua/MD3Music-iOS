@@ -1401,6 +1401,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 执行桌面小组件按钮命令。
   Future<void> _handleWidgetCommand(String action) async {
+    // 【时序不变量】恢复完成前不执行：冷启动经小组件按钮拉起时，命令可能
+    // 早于 _restoreState 到达——play_pause 在恢复窗口执行会把 _isPlaying
+    // 乐观置 true 并下发播放请求，与恢复流程竞争、顶掉上次播放的音乐状态
+    // （表现：点小组件播放键 → app 里上次播放的音乐不见了）。与线控耳机
+    // 命令同一等待信号（MediaNotificationService.notifyPlayerReady）。
+    if (!_audioReadyCompleter.isCompleted) {
+      await _audioReadyCompleter.future;
+      if (_isDisposed) return;
+    }
     switch (action) {
       case 'play_pause':
         _isPlaying ? await pause() : await resume();
@@ -7504,6 +7513,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// 收藏集合监听是否已挂载（懒挂载：首个通知刷新时经全局 context 接入）。
   bool _favoritesListenerAttached = false;
 
+  /// 上次小组件心跳写入时刻（播放中 60s 一次，见 _maybeUpdateNowPlayingPosition）。
+  DateTime _lastWidgetHeartbeat = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// 收藏集合变化 → 刷新通知（Android 通知红心 / iOS 控制中心收藏按钮
   /// 实心态）。app 内任意入口收藏/取消当前歌曲后，不依赖调用方显式
   /// refreshNotification，监听器统一兜底刷新。
@@ -7537,6 +7549,16 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       playing: true,
       speed: _speed,
     );
+    // 播放中的小组件心跳：widget 状态只在事件变化时写入，主 app 被杀后
+    // widget 的 isPlaying 会滞留 true（渲染成暂停图标、进度假走）。60s
+    // 重写一次 updatedAt，配合 widget 侧 120s 陈旧判定，杀后台后组件
+    // 图标能在下一次时间线重载时自动翻回播放键。
+    if (now.difference(_lastWidgetHeartbeat).inMilliseconds >= 60000) {
+      _lastWidgetHeartbeat = now;
+      try {
+        _updateNotification();
+      } catch (_) {}
+    }
   }
 
   /// iOS 锁屏/控制中心远程命令回调（channel 仅 iOS 注册，此处再判平台双保险）。

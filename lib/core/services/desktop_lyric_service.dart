@@ -1642,6 +1642,18 @@ class DesktopLyricService {
     if (playing) {
       // 恢复播放：暂停期 tick 已降频至 1s，立即补一拍对齐当前行与预测调度
       _onTick();
+    } else if (LyricsPipService.instance.active) {
+      // 暂停：立即推一次 PiP 进度校准。否则要等下个 500ms 校准周期，
+      // 原生在这段空窗仍按 playing 外推，KTV 着色会先多走一小段、
+      // 等校准到达再弹回（暂停时歌词短暂前进的抖动）。
+      final player = _player;
+      if (player != null) {
+        // ignore: discarded_futures
+        LyricsPipService.instance.update(
+          positionMs: player.position.inMilliseconds,
+          playing: false,
+        );
+      }
     }
   }
 
