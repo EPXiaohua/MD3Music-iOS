@@ -74,7 +74,7 @@ class _FakePlayer extends PlayerProvider {
   }
 
   @override
-  Future<void> resume({bool notifyRoom = true}) async {
+  Future<void> resume({bool notifyRoom = true, bool forceReload = false}) async {
     resumeCalls++;
     _playing = true;
   }

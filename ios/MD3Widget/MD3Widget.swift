@@ -771,22 +771,40 @@ private extension View {
 }
 
 // MARK: - Widget 声明
+//
+// 拆成两个独立 Widget 配置（对齐 Android 的组件命名，组件库里各自出条目）：
+// - 封面播放器（systemSmall）= Android「全封面 2×2 播放器小组件」
+// - 私人FM（systemMedium）= Android「私人 FM 电台小组件」
+// 旧版单一配置（kind "MD3MusicWidget" 双尺寸、简介合并两条）已由这两个替代。
 
-struct MD3MusicWidget: Widget {
+struct MD3MusicCoverWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "MD3MusicWidget", provider: MusicProvider()) {
+    StaticConfiguration(kind: "MD3MusicCoverWidget", provider: MusicProvider()) {
       entry in
       MD3MusicWidgetView(entry: entry)
     }
-    .configurationDisplayName("音乐播放")
-    .description("封面播放器（小）与私人FM电台卡（中）")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .configurationDisplayName("封面播放器")
+    .description("全封面 2×2 播放器小组件")
+    .supportedFamilies([.systemSmall])
+  }
+}
+
+struct MD3MusicFmWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "MD3MusicFmWidget", provider: MusicProvider()) {
+      entry in
+      MD3MusicWidgetView(entry: entry)
+    }
+    .configurationDisplayName("私人FM")
+    .description("私人 FM 电台小组件")
+    .supportedFamilies([.systemMedium])
   }
 }
 
 @main
 struct MD3WidgetBundle: WidgetBundle {
   var body: some Widget {
-    MD3MusicWidget()
+    MD3MusicCoverWidget()
+    MD3MusicFmWidget()
   }
 }

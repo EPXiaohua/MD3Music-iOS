@@ -251,6 +251,10 @@ class DesktopLyricService {
   // Unix 秒级时间戳在 Android Int 范围内（至 2038 年），随后仍按切歌递增。
   int _sessionGeneration = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   bool _lastPushedPlaying = false;
+  // PiP 播放态边沿基线：独立于上面的 _lastPushedPlaying——iOS 上桌面悬浮窗
+  // _enabled=false，_pushPlaying 第一行直接 return、基线不更新，暂停边沿会被
+  // 它拦掉（见 _onPlayerChanged 注释）。
+  bool _lastPipPushedPlaying = false;
   // 歌词拉取退避：临时失败按 250ms→10s 指数退避，确认无词按5分钟冷却，
   // 防止播放期间重复请求；错误状态分别显示给歌词消费者。
   String? _lyricFailedKey;
@@ -1636,24 +1640,29 @@ class DesktopLyricService {
   // 基线由 _pushPlaying 成功后更新：失败时 tick 自愈会在下个周期重试。
   void _onPlayerChanged() {
     final playing = _player?.isPlaying ?? false;
+    // PiP 暂停/恢复校准：必须用独立边沿基线。桌面悬浮窗的
+    // _lastPushedPlaying 只在 _pushPlaying 成功后更新，而 iOS 上
+    // _enabled=false（PiP 与悬浮窗是两个独立开关）→ _pushPlaying 第一行
+    // 直接 return、基线永远是初始 false → 暂停边沿 (false == false) 被拦，
+    // 下面的 PiP 校准永远发不出去——原生 playing 停在 true 继续外推约 1s，
+    // 等下个 1s 周期的 tick 校准才弹回（暂停后 KTV 短暂前进再回跳）。
+    if (playing != _lastPipPushedPlaying) {
+      _lastPipPushedPlaying = playing;
+      final player = _player;
+      if (LyricsPipService.instance.active && player != null) {
+        // ignore: discarded_futures
+        LyricsPipService.instance.update(
+          positionMs: player.position.inMilliseconds,
+          playing: playing,
+        );
+      }
+    }
     if (playing == _lastPushedPlaying) return;
     // ignore: discarded_futures
     _pushPlaying(playing);
     if (playing) {
       // 恢复播放：暂停期 tick 已降频至 1s，立即补一拍对齐当前行与预测调度
       _onTick();
-    } else if (LyricsPipService.instance.active) {
-      // 暂停：立即推一次 PiP 进度校准。否则要等下个 500ms 校准周期，
-      // 原生在这段空窗仍按 playing 外推，KTV 着色会先多走一小段、
-      // 等校准到达再弹回（暂停时歌词短暂前进的抖动）。
-      final player = _player;
-      if (player != null) {
-        // ignore: discarded_futures
-        LyricsPipService.instance.update(
-          positionMs: player.position.inMilliseconds,
-          playing: false,
-        );
-      }
     }
   }
 

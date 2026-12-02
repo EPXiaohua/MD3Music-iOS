@@ -180,7 +180,7 @@ class _FakePlayer extends PlayerProvider {
   }
 
   @override
-  Future<void> resume({bool notifyRoom = true}) async => resumeCalls++;
+  Future<void> resume({bool notifyRoom = true, bool forceReload = false}) async => resumeCalls++;
 
   @override
   Future<void> pause({bool notifyRoom = true}) async => pauseCalls++;

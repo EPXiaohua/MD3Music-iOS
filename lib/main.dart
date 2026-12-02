@@ -377,6 +377,12 @@ Future<void> _restoreLyricPushPref() async {
     // 蓝牙歌词（独立开关）
     final btLyricEnabled = await settings.getBluetoothLyricEnabled();
     await DesktopLyricService.instance.setBluetoothLyricEnabled(btLyricEnabled);
+    // 必须显式通知原生：设置页是两条调用（Dart 开关 + MediaNotificationService），
+    // 冷启动恢复只走上面一条的话，iOS NowPlayingManager.btLyricEnabled 永远停在
+    // false——applyBtTitles 不覆盖标题位，蓝牙设备只看到真实歌名（开关静默失效）。
+    // NowPlayingService 尚未 init 时会暂存 pending，init 后补发，时序安全。
+    // ignore: discarded_futures
+    MediaNotificationService.setBluetoothLyricEnabled(btLyricEnabled);
 
     // 锁屏歌词（独立开关）：开启后歌词服务定时器运行以推送整首歌词
     // （样式全部跟随 AM 歌词偏好，与播放页 Zen 沉浸模式一致）

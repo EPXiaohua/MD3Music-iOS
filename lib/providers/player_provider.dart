@@ -1406,13 +1406,26 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 乐观置 true 并下发播放请求，与恢复流程竞争、顶掉上次播放的音乐状态
     // （表现：点小组件播放键 → app 里上次播放的音乐不见了）。与线控耳机
     // 命令同一等待信号（MediaNotificationService.notifyPlayerReady）。
-    if (!_audioReadyCompleter.isCompleted) {
+    // 冷启动判定必须在 await 之前取样：gate 完成后该标志就失真了。
+    final coldStartWake = !_audioReadyCompleter.isCompleted;
+    if (coldStartWake) {
       await _audioReadyCompleter.future;
       if (_isDisposed) return;
     }
     switch (action) {
       case 'play_pause':
-        _isPlaying ? await pause() : await resume();
+        if (_isPlaying) {
+          await pause();
+        } else if (coldStartWake && Platform.isIOS) {
+          // iOS 杀后台后经组件播放键后台拉起：恢复期装载的旧源上直接
+          // playCommand 是无声空操作（播放状态翻转了但不出声，用户必须点进
+          // app 让回前台的挂起死亡观察重建播放器才响）。强制走与中号 FM 卡
+          // 相同的全新解析+装载+起播路径——那条路已在后台实测可靠出声。
+          // 仅限冷启动拉起场景：app 存活期间组件点按的裸 playCommand 没问题。
+          await resume(forceReload: true);
+        } else {
+          await resume();
+        }
       case 'next':
         await next();
       case 'previous':
@@ -5632,13 +5645,16 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> resume({bool notifyRoom = true}) async {
+  Future<void> resume({bool notifyRoom = true, bool forceReload = false}) async {
     final song = _currentSong;
     // 恢复播放只在「源确实不可用」时重载：
     // 1) 地址解析在途；2) 在线歌没有 URL（冷启动恢复时登录态/本地服务器尚未就绪，
     //    解析会被静默跳过，play() 作用在空源上什么都不发生）；
     // 3) 上次装载被暂停/拖条抢占而作废；4) 平台 idle（没有可用源）；
     // 5) 已播完 completed（点播放按用户预期从头重播）。
+    // 6) [forceReload]：调用方明确要求全新解析装载（见 _handleWidgetCommand：
+    //    iOS 后台冷启动拉起时，恢复期装载的旧源上直接 playCommand 是无声空操作，
+    //    必须走与中号 FM 卡相同的全新解析+装载+起播路径）。
     //
     // 刻意不再用 `_playbackNotReady`：该口径含 buffering/loading，拖动松手后的
     // 再缓冲、冷启动恢复的装载窗口都会被误判成「源没装载」→ 走不带定位的 setUrl
@@ -5650,6 +5666,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 没有当前歌时重载没有意义（旧行为是直接把播放意图下发给平台），
     // 因此 idle/completed/canceled 只对有歌的场景生效。
     final needsReload =
+        forceReload ||
         _isResolvingUrl ||
         (song != null && song.isOnline && (song.url?.isEmpty ?? true)) ||
         (song != null &&
