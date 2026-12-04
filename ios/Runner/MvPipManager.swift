@@ -122,10 +122,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   private func resolveActiveVideoPlayer() -> AVPlayer? {
     guard let vc = Self.findFlutterViewController() else { return nil }
     // FlutterViewController 实现了 FlutterPluginRegistry（代理到引擎注册表），
-    // 与 GeneratedPluginRegistrant 用同一存储，valuePublished 找得到已发布实例
+    // 与 GeneratedPluginRegistrant 用同一存储。valuePublishedByPlugin: 定义在
+    // FlutterPluginRegistry 协议上（FlutterPlugin.h），误调到 registrar 会
+    // unrecognized selector 闪退。
     let registry = vc as? FlutterPluginRegistry
-    let registrar = registry?.registrar(forPlugin: "Md3MVPipBridge")
-    guard let published = registrar?.valuePublished(byPlugin: "VideoPlayerPlugin")
+    guard let published = registry?.valuePublished(byPlugin: "VideoPlayerPlugin")
     else { return nil }
     var best: (id: Int64, player: AVPlayer)?
     for child in Mirror(reflecting: published).children {
@@ -138,12 +139,13 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
           switch kv.label {
           case "key": id = kv.value as? Int64
           case "value":
-            // FVPVideoPlayer.player 是 ivar-backed readonly 存储，
-            // Mirror 可读；类型本身跨模块不可见，故只按 Any 处理
+            // FVPVideoPlayer.player 是 ivar-backed readonly 存储，Mirror 可读；
+            // 类型本身跨模块不可见，只按 Any 逐属性找 AVPlayer（不依赖标签名）
             if let obj = kv.value as? NSObject {
               for sub in Mirror(reflecting: obj).children {
-                if sub.label == "player", let p = sub.value as? AVPlayer {
+                if let p = sub.value as? AVPlayer {
                   player = p
+                  break
                 }
               }
             }
@@ -206,23 +208,30 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
 
   // MARK: - AVPictureInPictureControllerDelegate
 
+  /// 回调线程不作保证：FlutterMethodChannel 必须在主线程调用，统一 dispatch。
+  private func notifyPipMode(_ active: Bool) {
+    DispatchQueue.main.async { [weak self] in
+      self?.channel?.invokeMethod("onPipModeChanged", arguments: active)
+    }
+  }
+
   func pictureInPictureControllerWillStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    channel?.invokeMethod("onPipModeChanged", arguments: true)
+    notifyPipMode(true)
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    channel?.invokeMethod("onPipModeChanged", arguments: false)
+    notifyPipMode(false)
   }
 
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: Error
   ) {
-    channel?.invokeMethod("onPipModeChanged", arguments: false)
+    notifyPipMode(false)
     NSLog("[MD3Music] mv pip start failed: \(error.localizedDescription)")
   }
 }
