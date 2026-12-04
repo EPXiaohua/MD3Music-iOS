@@ -252,9 +252,11 @@ static NSString *SourceCodecShortName(UInt32 formatId) {
             [NSMutableDictionary dictionaryWithObject:@NO forKey:@"hasData"];
         if (error == nil && tracks.count > 0) {
             AVAssetTrack *track = tracks.firstObject;
-            NSArray<CMFormatDescriptionRef> *descs = track.formatDescriptions;
+            // CMFormatDescriptionRef 是 CF 类型，不能作 ObjC 泛型实参，用裸 NSArray
+            NSArray *descs = track.formatDescriptions;
             if (descs.count > 0) {
-                CMFormatDescriptionRef desc = (__bridge CMFormatDescriptionRef)descs.firstObject;
+                CMFormatDescriptionRef desc =
+                    (__bridge CMFormatDescriptionRef)descs.firstObject;
                 const AudioStreamBasicDescription *asbd =
                     CMAudioFormatDescriptionGetStreamBasicDescription(desc);
                 if (asbd != NULL) {
