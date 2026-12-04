@@ -120,14 +120,19 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// app 内唯一 video_player 消费方）。反射失败静默返回 nil，上层降级为
   /// 「不支持画中画」，不影响播放。
   private func resolveActiveVideoPlayer() -> AVPlayer? {
-    guard let vc = Self.findFlutterViewController() else { return nil }
+    guard let vc = Self.findFlutterViewController() else {
+      NSLog("[MD3Music] mv pip: flutter vc not found")
+      return nil
+    }
     // FlutterViewController 实现了 FlutterPluginRegistry（代理到引擎注册表），
     // 与 GeneratedPluginRegistrant 用同一存储。valuePublishedByPlugin: 定义在
     // FlutterPluginRegistry 协议上（FlutterPlugin.h），误调到 registrar 会
     // unrecognized selector 闪退。
     let registry = vc as? FlutterPluginRegistry
-    guard let published = registry?.valuePublished(byPlugin: "VideoPlayerPlugin")
-    else { return nil }
+    guard let published = registry?.valuePublished(byPlugin: "VideoPlayerPlugin") else {
+      NSLog("[MD3Music] mv pip: VideoPlayerPlugin instance not published")
+      return nil
+    }
     var best: (id: Int64, player: AVPlayer)?
     for child in Mirror(reflecting: published).children {
       guard child.label == "playersByIdentifier" else { continue }
@@ -139,15 +144,13 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
           switch kv.label {
           case "key": id = kv.value as? Int64
           case "value":
-            // FVPVideoPlayer.player 是 ivar-backed readonly 存储，Mirror 可读；
-            // 类型本身跨模块不可见，只按 Any 逐属性找 AVPlayer（不依赖标签名）
-            if let obj = kv.value as? NSObject {
-              for sub in Mirror(reflecting: obj).children {
-                if let p = sub.value as? AVPlayer {
-                  player = p
-                  break
-                }
-              }
+            // FVPVideoPlayer 是纯 ObjC 类：Swift Mirror 对 ObjC 对象反射不出
+            // 属性（children 为空），必须走 KVC 读它公开的 @property player
+            // （ivar-backed readonly，valueForKey: 可读）。responds 先探，
+            // 避免 NSUnknownKeyException。
+            if let obj = kv.value as? NSObject,
+              obj.responds(to: Selector(("player"))) {
+              player = obj.value(forKey: "player") as? AVPlayer
             }
           default: break
           }
@@ -157,6 +160,9 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
         }
       }
       break
+    }
+    if best == nil {
+      NSLog("[MD3Music] mv pip: no video player in plugin registry (dict missing or player nil)")
     }
     return best?.player
   }
@@ -189,8 +195,9 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     pipController?.delegate = self
 
     if let root = Self.findFlutterViewController()?.view {
+      // PiP 要求 playerLayer 处于（未隐藏的）视图层级内。1×1 透明视图
+      // 置于最上层：肉眼不可见，但层级判定不会被 Flutter 内容遮住。
       root.addSubview(host)
-      root.sendSubviewToBack(host)
     }
     NSLog("[MD3Music] mv pip bound to video player")
     return true
