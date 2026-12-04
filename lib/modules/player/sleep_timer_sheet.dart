@@ -362,6 +362,10 @@ class _ManualMinuteFieldState extends State<_ManualMinuteField> {
       contextMenuBuilder: buildAppTextContextMenu,
       keyboardType: TextInputType.number,
       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      // 点击输入框外的任意位置（弹层空白/表盘/开关行）即收起键盘。
+      // iOS 没有系统级「点外部收起」手势，必须显式接管，否则键盘一直盖着
+      // 表盘无法收起（Android 部分键盘同样受益）。
+      onTapOutside: (_) => _focusNode.unfocus(),
       decoration: const InputDecoration(
         labelText: '手动输入',
         suffixText: '分钟',

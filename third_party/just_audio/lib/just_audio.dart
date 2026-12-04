@@ -1323,10 +1323,13 @@ class AudioPlayer {
 
   /// 读取当前曲目的「源格式」（歌曲原始位深/采样率/码率/声道，取自 TrackGroup）。
   /// 与解码输出格式不同：源格式保留歌曲原始位深（如 FLAC 24bit → bitsPerSample=24），
-  /// 而解码输出可能被降为 16bit。Windows 从当前 MediaPlaybackItem 读取，失败返回 null。
+  /// Windows 从当前 MediaPlaybackItem 读取，iOS 从 AVAssetTrack 的 ASBD 读取，失败返回 null。
   Future<Map<String, dynamic>?> getSourceFormat() async {
     if (_disposed) return null;
-    if (!_isAndroid() && (kIsWeb || !Platform.isWindows)) return null;
+    if (!_isAndroid() &&
+        (kIsWeb || (!Platform.isWindows && !Platform.isIOS))) {
+      return null;
+    }
     if (_id == null) return null;
     try {
       final channel = MethodChannel('com.ryanheise.just_audio.methods.$_id');

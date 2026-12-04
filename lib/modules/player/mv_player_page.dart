@@ -181,6 +181,7 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     enterVideoPlayback();
     // 监听投屏状态：投屏 MV 时暂停本地视频，停止投屏时恢复
     final dlna = context.read<DlnaProvider>();
+    _lastDlnaCasting = dlna.isCasting;
     dlna.addListener(_onDlnaStateChanged);
     // 监听画中画模式切换：进入后切到纯视频布局
     PipService.instance.isPipMode.addListener(_onPipModeChanged);
@@ -285,19 +286,37 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     super.dispose();
   }
 
+  /// 投屏状态边沿标记：上次通知时的 isCasting 值。
+  /// DlnaProvider 的 notifyListeners 不只发生在投屏/停止投屏的边沿
+  /// （设备搜索结果、位置心跳、错误等都会广播），按「当前值」分支会把
+  /// 「MV 已暂停 + 未投屏」误判成「停止投屏 → 恢复播放」，表现为用户
+  /// 暂停后视频突然自动续播。只在真实边沿上动作。
+  bool _lastDlnaCasting = false;
+
+  /// 投屏开始那一刻本地视频是否在播：停止投屏后据此恢复，用户投屏期间
+  /// 手动暂停的视频不会被误续播。
+  bool _wasVideoPlayingBeforeCast = false;
+
   /// 投屏状态变化回调：投屏时暂停本地视频，停止投屏时恢复。
   void _onDlnaStateChanged() {
     final dlna = context.read<DlnaProvider>();
     if (!mounted || _disposed) return;
+    final casting = dlna.isCasting;
+    if (casting == _lastDlnaCasting) return;
+    _lastDlnaCasting = casting;
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
 
-    if (dlna.isCasting && controller.value.isPlaying) {
-      // 投屏开始 → 暂停本地视频
-      controller.pause();
-    } else if (!dlna.isCasting && !controller.value.isPlaying) {
-      // 停止投屏 → 恢复本地视频播放
+    if (casting) {
+      // 投屏开始 → 记录本地播放态并暂停本地视频
+      _wasVideoPlayingBeforeCast = controller.value.isPlaying;
+      if (_wasVideoPlayingBeforeCast) {
+        controller.pause();
+      }
+    } else if (_wasVideoPlayingBeforeCast && !controller.value.isPlaying) {
+      // 停止投屏 → 恢复本地视频播放（仅投屏前在播时）
       controller.play();
+      _wasVideoPlayingBeforeCast = false;
     }
   }
 

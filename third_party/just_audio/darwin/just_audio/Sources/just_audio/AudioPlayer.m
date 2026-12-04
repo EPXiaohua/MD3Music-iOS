@@ -197,6 +197,9 @@
             result(@{});
         } else if ([@"setAndroidAudioAttributes" isEqualToString:call.method]) {
             result(@{});
+        } else if ([@"getSourceFormat" isEqualToString:call.method]) {
+            // MD3Music fork: 歌曲信息页「源格式」遥测（对齐 Android/Windows 实现）
+            [self getSourceFormat:result];
         } else {
             result(FlutterMethodNotImplemented);
         }
@@ -209,6 +212,75 @@
 
 - (AVQueuePlayer *)player {
     return _player;
+}
+
+/// MD3Music fork: ASBD formatID → 编码短名（FLAC/MP3/AAC/OPUS/…），
+/// 与 Android 端 codecShortName 同口径，供 USB 独占格式链「源文件」行展示。
+static NSString *SourceCodecShortName(UInt32 formatId) {
+    switch (formatId) {
+        case kAudioFormatFLAC: return @"FLAC";
+        case kAudioFormatMPEGLayer3: return @"MP3";
+        case kAudioFormatMPEGLayer2: return @"MP2";
+        case kAudioFormatMPEG4AAC:
+        case kAudioFormatMPEG4AAC_HE:
+        case kAudioFormatMPEG4AAC_HE_V2:
+        case kAudioFormatMPEG4AAC_LD:
+        case kAudioFormatMPEG4AAC_ELD: return @"AAC";
+        case kAudioFormatOpus: return @"OPUS";
+        case kAudioFormatAppleLossless: return @"ALAC";
+        case kAudioFormatAMR:
+        case kAudioFormatAMR_WB: return @"AMR";
+        case kAudioFormatLinearPCM: return @"PCM";
+        default: return @"UNKNOWN";
+    }
+}
+
+/// MD3Music fork: 读取当前曲目的「源格式」（歌曲原始采样率/位深/码率/声道），
+/// 用于歌曲信息页。数据源是 AVPlayerItem 的 AVAssetTrack formatDescriptions
+/// 里的 AudioStreamBasicDescription：采样率/声道对有无损有损都有效；位深只有
+/// lpcm（FLAC/WAV/AIFF 等线性 PCM 帧）有意义，有损压缩从 track.estimatedDataRate
+/// 取码率。FlutterResult 必须回主线程，故完成回调统一 dispatch 到 main。
+- (void)getSourceFormat:(FlutterResult)result {
+    AVAsset *asset = _player.currentItem.asset;
+    if (asset == nil) {
+        result(@{@"hasData": @NO});
+        return;
+    }
+    [asset loadTracksWithMediaType:AVMediaTypeAudio
+                 completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+        NSMutableDictionary<NSString *, NSObject *> *m =
+            [NSMutableDictionary dictionaryWithObject:@NO forKey:@"hasData"];
+        if (error == nil && tracks.count > 0) {
+            AVAssetTrack *track = tracks.firstObject;
+            NSArray<CMFormatDescriptionRef> *descs = track.formatDescriptions;
+            if (descs.count > 0) {
+                CMFormatDescriptionRef desc = (__bridge CMFormatDescriptionRef)descs.firstObject;
+                const AudioStreamBasicDescription *asbd =
+                    CMAudioFormatDescriptionGetStreamBasicDescription(desc);
+                if (asbd != NULL) {
+                    m[@"hasData"] = @YES;
+                    m[@"sampleRate"] = @((int)asbd->mSampleRate);
+                    m[@"channelCount"] = @((int)asbd->mChannelsPerFrame);
+                    m[@"codec"] = SourceCodecShortName(asbd->mFormatID);
+                    if (asbd->mFormatID == kAudioFormatLinearPCM) {
+                        // 原始位深仅线性 PCM 有意义（FLAC 解码帧/WAV/AIFF）
+                        if (asbd->mBitsPerChannel > 0) {
+                            m[@"bitsPerSample"] = @((int)asbd->mBitsPerChannel);
+                        }
+                    } else if (track.estimatedDataRate > 0) {
+                        // 有损压缩：估计码率（bits/s），与 Android f.bitrate 同口径
+                        m[@"bitrate"] = @((int)track.estimatedDataRate);
+                    }
+                    NSLog(@"getSourceFormat: rate=%d ch=%d codec=%@",
+                          (int)asbd->mSampleRate, (int)asbd->mChannelsPerFrame,
+                          m[@"codec"]);
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            result(m);
+        });
+    }];
 }
 
 - (float)speed {

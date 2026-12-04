@@ -435,9 +435,12 @@ class _SongInfoPageState extends State<SongInfoPage> {
     final srcRate = hasSrc ? ((src['sampleRate'] as num?)?.toInt() ?? 0) : 0;
     final srcCh = hasSrc ? ((src['channelCount'] as num?)?.toInt() ?? 0) : 0;
     final srcPcmEnc = hasSrc ? ((src['pcmEncoding'] as num?)?.toInt() ?? 0) : 0;
-    // 位深权威来源：音频文件头解析（FLAC/WAV 原始位深）
-    final srcBits = _headerBitDepth ?? (isWindowsDesktop && hasSrc
-        ? ((src['bitsPerSample'] as num?)?.toInt() ?? 0) : 0);
+    // 位深权威来源：音频文件头解析（FLAC/WAV 原始位深）；iOS 源格式带 lpcm
+    // 位深（AVAssetTrack ASBD bitsPerChannel），与 Windows bitsPerSample 同口径
+    final srcBits = _headerBitDepth ??
+        ((isWindowsDesktop || Platform.isIOS) && hasSrc
+            ? ((src['bitsPerSample'] as num?)?.toInt() ?? 0)
+            : 0);
 
     // 回退：解码输出格式（未拿到源格式时）
     final decRate = (_status['lastSampleRate'] as num?)?.toInt() ?? 0;

@@ -109,11 +109,31 @@ import AVKit
     // 本 channel 仅在 iOS Runner 内注册，互不影响。
     SongRecognitionPipManager.shared.attach(messenger: messenger)
 
+    // iOS MV 画中画（系统画中画接管 video_player 的 AVPlayer）。与 Android 的
+    // com.md3music.md3music/pip 通道同名同协议，本 channel 仅在 iOS Runner 内注册。
+    MvPipManager.shared.attach(messenger: messenger)
+
     // iOS 震动反馈：交互触感（UIFeedbackGenerator）+ m3e 滑条震动 + 音乐节奏震动
     // （CoreHaptics）。与 Android 的 md3music/haptics、m3e_haptics/haptics、
     // com.md3music.md3music/music_haptics 三个 channel 同名，原生各自实现。
     HapticsBridge.shared.attach(messenger: messenger)
     MusicHapticsEngine.shared.attach(messenger: messenger)
+
+    // 真退出（定时关闭「结束后减少待机耗电」到点序列）。与 Android 的
+    // com.md3music.md3music/task 通道同名：Dart 侧 _exitApp 先停播落盘、
+    // 停本地服务，再 invoke exitApp —— iOS 无「结束任务」概念，直接结束进程。
+    // moveToBack 不实现（iOS 无公开 API 把应用送后台），返回 NotImplemented。
+    FlutterMethodChannel(name: "com.md3music.md3music/task", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        switch call.method {
+        case "exitApp":
+          NSLog("[MD3Music] exitApp requested — terminating process")
+          result(nil)
+          exit(0)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
 
     // iOS AutoMix 分析用 PCM 解码器（对齐 Android AutomixAnalysisPlugin.kt）：
     // 曲首 N 秒 → 单声道 Int16 小端 PCM，BPM/拍点/响度 DSP 在 Dart 侧。

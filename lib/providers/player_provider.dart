@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart' as just_audio;
@@ -32,6 +33,7 @@ import '../core/services/fm_widget_sync.dart';
 import '../core/services/lyricon_provider_service.dart';
 import '../core/services/notification_position_gate.dart';
 import '../core/services/listening_grade_service.dart';
+import '../core/services/local_artwork_cache.dart';
 import '../core/services/listen_report_service.dart';
 import '../core/services/listen_stats_record_service.dart';
 import '../core/services/playback_duration_tracker.dart';
@@ -1704,6 +1706,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _restoreMemoryEnabled = await SettingsRepository()
           .getRestoreMemoryEnabled();
       _ensureNotDisposed();
+      // iOS：冷启动先恢复已授权文件夹的安全作用域访问（原生解析书签并
+      // startAccessing）。授权目录（Files 选择器）下的本地歌曲必须持有激活的
+      // 安全作用域才能读文件——此前只有扫描音乐库会触发书签恢复，杀后台重进
+      // 后恢复流程直接解析这些歌曲会因无访问权失败，表现为「无法获取播放链接，
+      // 需重新扫描才能播放」。原生端幂等（activeSecurityScopes 去重），与
+      // LibraryProvider 扫描前的恢复共用同一通道。
+      if (Platform.isIOS) {
+        try {
+          await const MethodChannel(
+            'com.md3music.md3music/audio_import',
+          ).invokeMethod<void>('resolveMusicFolders');
+        } catch (_) {
+          // 通道不可用（如测试环境）不阻塞状态恢复
+        }
+      }
       // 恢复上次播放状态
       await _restoreState();
     } catch (e) {}
@@ -7728,6 +7745,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         PlayerProvider.resolveLocalArtworkPath != null) {
       _pushNotificationWithCachedArtwork(song, isFavorited);
     }
+    // 本地歌曲：artworkUri 是 local:// 伪协议（内嵌封面标识），iOS 锁屏的
+    // URLSession 加载不了该 scheme，锁屏/控制中心只有文字没有封面。提取内嵌
+    // 封面写入临时文件后以 file:// URI 重推。Android 通知封面由
+    // MediaNotificationService 按 fallbackFilePath 提取内嵌封面，无需此补发。
+    if (!song.isOnline && Platform.isIOS) {
+      _pushLocalArtworkToNowPlaying(song, isFavorited);
+    }
     // 同步更新桌面小组件（封面由原生侧从 MediaSession 缓存同步，无需传路径）。
     // 播放模式/收藏态只被概念版 4×1 卡片消费，旧组件忽略。
     HomeWidgetService.updateWidget(
@@ -7773,6 +7797,31 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           // 封面链路日志：缓存封面解析异常，回退原逻辑
           debugPrint('[PlayerProvider] 封面缓存解析异常: $e');
         });
+  }
+
+  /// iOS 锁屏本地封面补发：提取内嵌封面字节写入临时文件，以 file:// URI 重推。
+  ///
+  /// 文件名按 song.id 哈希固定：同曲重复刷新命中已存在文件时直接重推 URI，
+  /// 原生端 appliedArtUri 去重不会重复解码。fire-and-forget，不阻塞播放主流程。
+  Future<void> _pushLocalArtworkToNowPlaying(Song song, bool isFavorited) async {
+    try {
+      final source = song.localPath;
+      if (source == null || source.isEmpty) return;
+      final bytes = await LocalArtworkCache().getArtwork(source);
+      if (bytes == null || bytes.isEmpty) return;
+      if (_currentSong?.id != song.id || _isDisposed) return;
+      final name = md5.convert(utf8.encode(song.id)).toString();
+      final file = File(
+        '${(await getTemporaryDirectory()).path}/now_playing_art_$name.img',
+      );
+      if (!await file.exists()) {
+        await file.writeAsBytes(bytes, flush: true);
+      }
+      if (_currentSong?.id != song.id || _isDisposed) return;
+      _pushNotification(song, isFavorited, artUrlOverride: 'file://${file.path}');
+    } catch (_) {
+      // 封面提取/写盘失败静默：锁屏仍有文字元数据
+    }
   }
 
   /// 统一下发通知/MediaSession 元数据。artUrlOverride 非空时优先用作封面源。

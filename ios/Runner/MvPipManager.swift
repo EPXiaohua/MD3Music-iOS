@@ -1,0 +1,228 @@
+import AVFoundation
+import AVKit
+import Flutter
+import UIKit
+
+/// iOS MV 画中画：复用 video_player（AVFoundation 实现）正在播放的 AVPlayer，
+/// 用 AVPictureInPictureController（AVPlayerLayer 内容源）进入系统画中画。
+///
+/// 与 Android 的 `com.md3music.md3music/pip` channel 同名同协议（见 Dart 侧
+/// `lib/core/services/pip_service.dart`）：
+/// - `isPipSupported`：设备是否支持画中画（决定 MV 页是否显示画中画按钮）；
+/// - `enterPip`：MV 页画中画按钮手动进入；
+/// - `setVideoActive`：Dart 按「播放 MV 时自动画中画」开关 + 播放状态同步 ——
+///   true 时打开 `canStartPictureInPictureAutomaticallyFromInline`，MV 页退后台
+///   由系统原生完成「全屏 → 画中画」过渡动画；
+/// - `onPipModeChanged` 回调：进入/退出画中画通知 Dart 切纯视频布局。
+///
+/// 说明：Flutter 的 MV 视频帧走纹理渲染，iOS 系统画中画只接受 AVPlayer 内容，
+/// 无法像 Android 那样把整个 Flutter 界面缩放进画中画窗口。因此这里让系统
+/// PiP 直接接管 video_player 的 AVPlayer（原生解码器），PiP 窗口由系统渲染。
+final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
+  static let shared = MvPipManager()
+
+  private var channel: FlutterMethodChannel?
+
+  /// 1×1 透明载体视图：PiP 启动要求 AVPlayerLayer 处于视图层级内。
+  private var hostView: UIView?
+  private var playerLayer: AVPlayerLayer?
+  private var pipController: AVPictureInPictureController?
+
+  /// 当前绑定的 AVPlayer（video_player 每次 create 都新建实例）。
+  private weak var boundPlayer: AVPlayer?
+
+  /// 「自动画中画」标记（Dart setVideoActive(active:true) 置位）。
+  private var autoPipArmed = false
+
+  private override init() {
+    super.init()
+  }
+
+  /// 通过 connectedScenes 找 keyWindow 的根 FlutterViewController
+  /// （与 AppDelegate.findFlutterViewController 同逻辑；场景化生命周期下
+  /// AppDelegate.window 为 nil，必须走 connectedScenes）。
+  private static func findFlutterViewController() -> FlutterViewController? {
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+    for window in windows {
+      guard let root = window.rootViewController else { continue }
+      if let vc = root as? FlutterViewController {
+        return vc
+      }
+      for child in root.children {
+        if let vc = child as? FlutterViewController {
+          return vc
+        }
+      }
+    }
+    return nil
+  }
+
+  func attach(messenger: FlutterBinaryMessenger) {
+    guard channel == nil else { return }
+    let ch = FlutterMethodChannel(
+      name: "com.md3music.md3music/pip", binaryMessenger: messenger)
+    ch.setMethodCallHandler { [weak self] call, result in
+      self?.handle(call: call, result: result)
+    }
+    channel = ch
+    NSLog("[MD3Music] pip channel registered")
+  }
+
+  private func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "isPipSupported":
+      result(AVPictureInPictureController.isPictureInPictureSupported())
+    case "enterPip":
+      startPip()
+      result(nil)
+    case "setVideoActive":
+      let args = call.arguments as? [String: Any]
+      setVideoActive((args?["active"] as? Bool) ?? false)
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // MARK: - 状态
+
+  private func setVideoActive(_ active: Bool) {
+    autoPipArmed = active
+    guard active else {
+      pipController?.canStartPictureInPictureAutomaticallyFromInline = false
+      return
+    }
+    // 懒准备：MV 起播（Dart _syncPipActive）时绑定 player 并武装自动 PiP。
+    // 绑定失败（插件反射失败/无活动播放器）静默 —— 手动按钮 enterPip 时再试。
+    if prepareIfNeeded() {
+      pipController?.canStartPictureInPictureAutomaticallyFromInline = true
+    }
+  }
+
+  private func startPip() {
+    guard prepareIfNeeded(), let pip = pipController else { return }
+    if pip.isPictureInPicturePossible {
+      pip.startPictureInPicture()
+    } else {
+      NSLog("[MD3Music] pip start skipped — not possible yet")
+    }
+  }
+
+  // MARK: - 绑定 video_player 的 AVPlayer
+
+  /// 从已发布的 video_player_avfoundation 插件实例中取出 MV 的 AVPlayer。
+  ///
+  /// `VideoPlayerPlugin.playersByIdentifier` 是插件 internal 存储，跨模块
+  /// 不可直接访问 —— 用运行时反射（Mirror）提取。video_player 每次 create
+  /// 都新建 player（identifier 递增），取最大 key 即最近创建的那个（MV 是
+  /// app 内唯一 video_player 消费方）。反射失败静默返回 nil，上层降级为
+  /// 「不支持画中画」，不影响播放。
+  private func resolveActiveVideoPlayer() -> AVPlayer? {
+    guard let vc = Self.findFlutterViewController() else { return nil }
+    // FlutterViewController 实现了 FlutterPluginRegistry（代理到引擎注册表），
+    // 与 GeneratedPluginRegistrant 用同一存储，valuePublished 找得到已发布实例
+    let registry = vc as? FlutterPluginRegistry
+    let registrar = registry?.registrar(forPlugin: "Md3MVPipBridge")
+    guard let published = registrar?.valuePublished(byPlugin: "VideoPlayerPlugin")
+    else { return nil }
+    var best: (id: Int64, player: AVPlayer)?
+    for child in Mirror(reflecting: published).children {
+      guard child.label == "playersByIdentifier" else { continue }
+      for entry in Mirror(reflecting: child.value).children {
+        // entry.value 是元组 (key: Int64, value: FVPVideoPlayer)
+        var id: Int64?
+        var player: AVPlayer?
+        for kv in Mirror(reflecting: entry.value).children {
+          switch kv.label {
+          case "key": id = kv.value as? Int64
+          case "value":
+            // FVPVideoPlayer.player 是 ivar-backed readonly 存储，
+            // Mirror 可读；类型本身跨模块不可见，故只按 Any 处理
+            if let obj = kv.value as? NSObject {
+              for sub in Mirror(reflecting: obj).children {
+                if sub.label == "player", let p = sub.value as? AVPlayer {
+                  player = p
+                }
+              }
+            }
+          default: break
+          }
+        }
+        if let i = id, let p = player, best == nil || i > best!.id {
+          best = (i, p)
+        }
+      }
+      break
+    }
+    return best?.player
+  }
+
+  /// 绑定当前 AVPlayer 并构建 PiP 控制器（幂等；player 换了会重建）。
+  /// 返回是否成功绑定。
+  @discardableResult
+  private func prepareIfNeeded() -> Bool {
+    guard AVPictureInPictureController.isPictureInPictureSupported() else {
+      return false
+    }
+    guard let player = resolveActiveVideoPlayer() else { return false }
+    if let pip = pipController, boundPlayer === player, playerLayer != nil {
+      return true
+    }
+    teardown()
+
+    let layer = AVPlayerLayer(player: player)
+    layer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    // 1×1 透明视图挂进 Flutter 根视图：PiP 要求 playerLayer 在视图层级内
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    host.backgroundColor = .clear
+    host.isUserInteractionEnabled = false
+    host.layer.addSublayer(layer)
+    hostView = host
+    playerLayer = layer
+    boundPlayer = player
+
+    pipController = AVPictureInPictureController(playerLayer: layer)
+    pipController?.delegate = self
+
+    if let root = Self.findFlutterViewController()?.view {
+      root.addSubview(host)
+      root.sendSubviewToBack(host)
+    }
+    NSLog("[MD3Music] mv pip bound to video player")
+    return true
+  }
+
+  private func teardown() {
+    pipController?.delegate = nil
+    pipController = nil
+    playerLayer?.removeFromSuperlayer()
+    playerLayer = nil
+    hostView?.removeFromSuperview()
+    hostView = nil
+    boundPlayer = nil
+  }
+
+  // MARK: - AVPictureInPictureControllerDelegate
+
+  func pictureInPictureControllerWillStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    channel?.invokeMethod("onPipModeChanged", arguments: true)
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    channel?.invokeMethod("onPipModeChanged", arguments: false)
+  }
+
+  func pictureInPictureController(
+    _ pictureInPictureController: AVPictureInPictureController,
+    failedToStartPictureInPictureWithError error: Error
+  ) {
+    channel?.invokeMethod("onPipModeChanged", arguments: false)
+    NSLog("[MD3Music] mv pip start failed: \(error.localizedDescription)")
+  }
+}
