@@ -260,7 +260,12 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     playerLayer = layer
     boundPlayer = player
 
-    pipController = AVPictureInPictureController(playerLayer: layer)
+    // iOS 15+ 用 ContentSource 构造：deprecated init(playerLayer:) 在实测中
+    // 表现为「PiP 启动 ~2 秒后被系统终止」（diag8 复现 3 次：启动→暂停→恢复→
+    // stopped，且 hostLayerAttached=true、视频一直在播）。
+    pipController = AVPictureInPictureController(
+      contentSource: AVPictureInPictureController.ContentSource(playerLayer: layer)
+    )
     pipController?.delegate = self
 
     if let root = Self.findFlutterViewController()?.view {

@@ -4251,6 +4251,24 @@ _ProxyHandler _proxyHandlerForUri(
         request.response.headers.set(name, filteredValue);
       });
       request.response.statusCode = originResponse.statusCode;
+      // 修正上游缺失/通用的 Content-Type：mcloud（云盘）等 CDN 返回
+      // application/octet-stream 时 AVPlayer 直接 -11828 Cannot Open
+      // （diag8 实锤：上游 206 + 完整 11.7MB 流 + octet-stream → -11828；
+      // ExoPlayer 按内容解析所以安卓正常）。改标 audio/mpeg —— AVFoundation
+      // 的 demuxer 按容器魔数解析，Content-Type 只影响「是否尝试加载」。
+      final relayedType = request.response.headers.value(
+        HttpHeaders.contentTypeHeader,
+      );
+      if (relayedType == null ||
+          relayedType.trim().isEmpty ||
+          relayedType.toLowerCase().contains('octet-stream')) {
+        request.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'audio/mpeg',
+        );
+        // ignore: avoid_print
+        print('[MD3Music] proxy content-type fixed: $relayedType → audio/mpeg');
+      }
 
       // Send response
       if (headers != null && request.uri.path.toLowerCase().endsWith('.m3u8') ||
