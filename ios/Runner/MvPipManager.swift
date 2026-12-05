@@ -334,7 +334,7 @@ final class MvPipManager: NSObject,
     guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
     guard
       let pb = output.copyPixelBuffer(
-        forItemTime: itemTime, forItemDuration: item.duration())
+        forItemTime: itemTime, itemTimeForDisplay: item.duration)
     else { return }
     enqueue(pb, itemTime: itemTime)
   }
@@ -361,12 +361,13 @@ final class MvPipManager: NSObject,
       decodeTimeStamp: CMTime.invalid)
     var sample: CMSampleBuffer?
     CMSampleBufferCreateForImageBuffer(
-      allocator: nil, imageBuffer: pb, dataReady: true, dataBuffer: nil,
+      allocator: nil, imageBuffer: pb, dataReady: true,
+      makeDataReadyCallback: nil, refcon: nil,
       formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
     guard let sample else { return }
     CMSetAttachment(
-      sample, kCMSampleAttachmentKey_DisplayImmediately as CFString,
-      kCFBooleanTrue, kCMAttachmentMode_ShouldPropagate)
+      sample, key: kCMSampleAttachmentKey_DisplayImmediately as CFString,
+      value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldPropagate)
     layer.enqueue(sample)
     lastEnqueuePTS = itemTime.seconds
   }
@@ -468,7 +469,7 @@ final class MvPipManager: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) -> CMTimeRange {
     let current = boundPlayer?.currentTime() ?? .zero
-    let duration = boundPlayer?.currentItem?.duration() ?? .zero
+    let duration = boundPlayer?.currentItem?.duration ?? .zero
     return CMTimeRange(start: current, duration: duration)
   }
 
@@ -484,7 +485,7 @@ final class MvPipManager: NSObject,
     let target = player.currentTime() + skipInterval
     player.seek(
       to: CMTimeClampToDuration(
-        target, CMTimeRange(start: .zero, duration: player.currentItem?.duration() ?? .zero)))
+        target, CMTimeRange(start: .zero, duration: player.currentItem?.duration ?? .zero)))
     { _ in completionHandler() }
   }
 
