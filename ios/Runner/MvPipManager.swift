@@ -255,8 +255,9 @@ final class MvPipManager: NSObject,
     // sample-buffer 内容源的硬性要求：层必须持有 controlTimebase，
     // 否则 isPictureInPicturePossible 恒为 false（PiP 永远无法启动）。
     var timebase: CMTimebase?
-    CMTimebaseCreateWithSourceTimebase(
-      allocator: nil, sourceTimebase: nil, timebaseOut: &timebase)
+    CMTimebaseCreateWithSourceClock(
+      allocator: nil, sourceClock: CMClock.hostTimeClock(),
+      timebaseOut: &timebase)
     layer.controlTimebase = timebase
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     host.backgroundColor = .clear
@@ -339,7 +340,7 @@ final class MvPipManager: NSObject,
     // 同步层的 controlTimebase 到 AVPlayer 时钟（PiP 可启动性与
     // 播放状态判定都依赖它）。
     if let tb = layer.controlTimebase {
-      CMTimebaseSetRate(tb, rate: player.rate)
+      CMTimebaseSetRate(tb, rate: Float64(player.rate))
     }
     let itemTime = output.itemTime(forHostTime: CACurrentMediaTime())
     if let tb = layer.controlTimebase {
