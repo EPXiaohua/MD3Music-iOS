@@ -334,7 +334,7 @@ final class MvPipManager: NSObject,
     guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
     guard
       let pb = output.copyPixelBuffer(
-        forItemTime: itemTime, itemTimeForDisplay: item.duration)
+        forItemTime: itemTime, itemTimeForDisplay: nil)
     else { return }
     enqueue(pb, itemTime: itemTime)
   }
@@ -482,11 +482,13 @@ final class MvPipManager: NSObject,
       completionHandler()
       return
     }
-    let target = player.currentTime() + skipInterval
-    player.seek(
-      to: CMTimeClampToDuration(
-        target, CMTimeRange(start: .zero, duration: player.currentItem?.duration ?? .zero)))
-    { _ in completionHandler() }
+    var target = player.currentTime() + skipInterval
+    let dur = player.currentItem?.duration ?? .zero
+    if dur.isNumeric, dur.seconds.isFinite {
+      if target.seconds < 0 { target = .zero }
+      if target.seconds > dur.seconds { target = dur }
+    }
+    player.seek(to: target) { _ in completionHandler() }
   }
 
   func pictureInPictureController(
