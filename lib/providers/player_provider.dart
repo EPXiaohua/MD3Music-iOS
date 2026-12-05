@@ -6018,7 +6018,30 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           outcome: 'online',
         );
         try {
-          final result = await KugouApiClient().getSongUrlWithFallback(
+          // 云盘歌曲：优先 /user/cloud/url（云盘 hash 不在官方曲库，通用
+          // /song/url 会报 35104 Hash not found），失败再回退通用接口。
+          // 队列恢复/起播路径必须走此分支——playCloudPlaylist 有等价实现
+          // （resolveCloudUrl），但杀后台重进的恢复链路原来漏了云盘判断。
+          KugouPlayUrl? result;
+          if (_currentSong!.isCloud) {
+            final cloudUrl = await resolveCloudUrl(
+              KugouApiClient(),
+              _currentSong!,
+              quality: _audioQuality.value,
+            );
+            if (!_isPlaybackRequestCurrent(request) ||
+                _currentSong?.id != requestedSongId) {
+              _isResolvingUrl = false;
+              notifyListeners();
+              return false;
+            }
+            if (cloudUrl != null && cloudUrl.isNotEmpty) {
+              // 云盘接口不返回音质档位：以当前请求档位记账（resolveCloudUrl
+              // 的回退路径内部会自行更新 _actualPlayingQuality）
+              result = KugouPlayUrl(url: cloudUrl, quality: _audioQuality.value);
+            }
+          }
+          result ??= await KugouApiClient().getSongUrlWithFallback(
             _currentSong!.id,
             quality: _audioQuality.value,
             albumId: _currentSong!.albumId,

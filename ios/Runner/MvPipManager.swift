@@ -40,6 +40,13 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   private var wasPlayingBeforeBackground = false
   private var resignActiveObserver: NSObjectProtocol?
 
+  /// 播放速率观察：系统在退后台瞬间自动暂停视频（rate→0），此时 PiP 尚未
+  /// 启动（isPictureInPictureActive == false）。armed 状态下立即恢复播放，
+  /// 让「退后台 → PiP」交接无停顿（等 PiP 启动回调再恢复会有可感知的
+  /// 暂停一下又自动播放）。PiP 已激活后不再干预——那是用户在 PiP 窗口里
+  /// 主动暂停，必须尊重。
+  private var rateObserver: NSKeyValueObservation?
+
   private override init() {
     super.init()
   }
@@ -150,13 +157,16 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
           switch kv.label {
           case "key": id = kv.value as? Int64
           case "value":
-            // FVPVideoPlayer 是纯 ObjC 类：Swift Mirror 对 ObjC 对象反射不出
-            // 属性（children 为空），必须走 KVC 读它公开的 @property player
-            // （ivar-backed readonly，valueForKey: 可读）。responds 先探，
-            // 避免 NSUnknownKeyException。
-            if let obj = kv.value as? NSObject,
-              obj.responds(to: Selector(("player"))) {
-              player = obj.value(forKey: "player") as? AVPlayer
+            // 取 AVPlayer 兼容两代插件实现：
+            // - avfoundation ≥2.12：VideoPlayer 是 Swift 类，Mirror 可反射
+            //   （但 player 存于基类 VideoPlayer，须沿 superclassMirror 链找）；
+            // - 旧版本：纯 ObjC 类 Mirror 反射不出属性，走 KVC 读公开的
+            //   @property player（responds 先探，避免 NSUnknownKeyException）。
+            if let obj = kv.value as? NSObject {
+              player = Self.findAVPlayer(in: Mirror(reflecting: obj))
+              if player == nil, obj.responds(to: Selector(("player"))) {
+                player = obj.value(forKey: "player") as? AVPlayer
+              }
             }
           default: break
           }
@@ -171,6 +181,21 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
       NSLog("[MD3Music] mv pip: no video player in plugin registry (dict missing or player nil)")
     }
     return best?.player
+  }
+
+  /// 沿 Mirror 链（含父类）找第一个 AVPlayer 存储属性。
+  /// Swift 类的 Mirror children 只含本类自有属性，继承属性在 superclassMirror。
+  private static func findAVPlayer(in mirror: Mirror) -> AVPlayer? {
+    var current: Mirror? = mirror
+    var depth = 0
+    while let m = current, depth < 4 {
+      for child in m.children {
+        if let p = child.value as? AVPlayer { return p }
+      }
+      current = m.superclassMirror
+      depth += 1
+    }
+    return nil
   }
 
   /// 绑定当前 AVPlayer 并构建 PiP 控制器（幂等；player 换了会重建）。
@@ -216,6 +241,19 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
         self.wasPlayingBeforeBackground = player.rate > 0
       }
     }
+    // 订阅播放速率：退后台瞬间系统自动暂停（PiP 未激活）→ 立即恢复。
+    rateObserver?.invalidate()
+    rateObserver = player.observe(\.rate, options: [.new]) { [weak self] p, _ in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        guard self.autoPipArmed,
+          UIApplication.shared.applicationState != .active,
+          self.pipController?.isPictureInPictureActive != true,
+          p.rate == 0
+        else { return }
+        p.play()
+      }
+    }
     NSLog("[MD3Music] mv pip bound to video player")
     return true
   }
@@ -228,6 +266,8 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     hostView?.removeFromSuperview()
     hostView = nil
     boundPlayer = nil
+    rateObserver?.invalidate()
+    rateObserver = nil
     if let observer = resignActiveObserver {
       NotificationCenter.default.removeObserver(observer)
       resignActiveObserver = nil
@@ -246,18 +286,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    // 系统在退后台时已自动暂停视频（见 wasPlayingBeforeBackground 注释），
-    // PiP 启动后若退后台前在播则恢复，保证 PiP 窗口内容继续播放。
-    // 竞态兜底：系统暂停可能晚于 willStart 回调，延迟再查一次（仅 PiP 内）。
-    if wasPlayingBeforeBackground, let player = boundPlayer {
-      if player.rate == 0 { player.play() }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-        guard let self, self.boundPlayer === player, self.wasPlayingBeforeBackground,
-          pictureInPictureController.isPictureInPictureActive,
-          player.rate == 0
-        else { return }
-        player.play()
-      }
+    // 兜底：若系统暂停发生在 rate 观察盲区（观察未挂上/时序交错），
+    // PiP 启动时按退后台快照恢复。rate KVO 已覆盖主路径（见其注释）。
+    if wasPlayingBeforeBackground, let player = boundPlayer, player.rate == 0,
+      !pictureInPictureController.isPictureInPictureActive {
+      player.play()
     }
     notifyPipMode(true)
   }
