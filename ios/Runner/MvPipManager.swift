@@ -329,6 +329,10 @@ final class MvPipManager: NSObject,
       }
     }
     diagLog("mv pip bound to video player (sample buffer)")
+    // 绑定后即启动帧泵持续喂层：层常备内容 → readyForDisplay/possible 置位
+    //（退后台自动 PiP 与手动按钮都依赖），否则 possible 恒 false。
+    startDisplayLink()
+    primeFirstFrame()
     return true
   }
 
@@ -337,6 +341,9 @@ final class MvPipManager: NSObject,
   private func startDisplayLink() {
     guard displayLink == nil else { return }
     let link = CADisplayLink(target: self, selector: #selector(displayLinkTick))
+    // PiP 未激活时 30fps 足够维持层内容（省电）；PiP 激活后全速。
+    link.preferredFramesPerSecond = pipController?.isPictureInPictureActive == true
+      ? 60 : 30
     link.add(to: .main, forMode: .common)
     displayLink = link
   }
@@ -359,7 +366,9 @@ final class MvPipManager: NSObject,
     if let tb = layer.controlTimebase {
       CMTimebaseSetTime(tb, time: itemTime)
     }
-    guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
+    // 不用 hasNewPixelBuffer 守卫：手动 tick 时其 itemTime 映射可能未建立
+    // 导致永远 false、层永远空。copyPixelBuffer 在无新帧时返回 nil
+    //（alwaysCopiesPixelData 默认 false），效果等价且可靠。
     guard
       let pb = output.copyPixelBuffer(
         forItemTime: itemTime, itemTimeForDisplay: nil)
@@ -439,6 +448,8 @@ final class MvPipManager: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     startDisplayLink()
+    // PiP 全速拉帧（绑定后待机时 30fps）
+    displayLink?.preferredFramesPerSecond = 60
     backgroundTransitionUntil = Date().addingTimeInterval(
       Self.backgroundTransitionGrace)
     diagLog(
