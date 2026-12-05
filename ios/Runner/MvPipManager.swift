@@ -465,7 +465,7 @@ final class MvPipManager: NSObject,
     boundPlayer?.rate == 0
   }
 
-  func pictureInPictureControllerTimeRange(
+  func pictureInPictureControllerTimeRangeForPlayback(
     _ pictureInPictureController: AVPictureInPictureController
   ) -> CMTimeRange {
     let current = boundPlayer?.currentTime() ?? .zero
