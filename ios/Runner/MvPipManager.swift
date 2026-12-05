@@ -306,9 +306,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
         let inTransitionWindow = self.backgroundTransitionUntil.map {
           Date() < $0
         } ?? false
+        // 过渡窗内（PiP 启动/退后台后 4 秒）的 rate→0 一律视为系统暂停并
+        // 恢复——实测前台手动 PiP 启动后也会被系统暂停，故不区分前后台。
+        // 窗口结束后的暂停交还用户（PiP 窗口里的主动暂停必须尊重）。
         guard self.autoPipArmed,
-          UIApplication.shared.applicationState != .active,
-          !pipActive || inTransitionWindow,
+          inTransitionWindow,
           p.rate == 0
         else { return }
         self.diagLog("mv pip: system pause during transition → resume (pipActive=\(pipActive))")
@@ -374,7 +376,10 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     wasPlayingBeforeBackground = false
     backgroundTransitionUntil = nil
     notifyPipMode(false)
-    diagLog("mv pip stopped")
+    // 诊断：PiP 停止时检查载体层归属——若 playerLayer 已脱离视图层级
+    //（superlayer 为 nil），即「层被移除导致 PiP 终止」的直接证据。
+    let attached = playerLayer?.superlayer != nil
+    diagLog("mv pip stopped (hostLayerAttached=\(attached))")
   }
 
   func pictureInPictureController(

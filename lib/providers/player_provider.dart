@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart' as just_audio;
+// 代理取流诊断钩子（just_audio fork 内静态类，双端共用同一代理链路）
+import 'package:just_audio/just_audio.dart' show JustAudioProxyDiagnostics;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1597,6 +1599,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _audioInitialized = true;
       await _audioService.init();
       _ensureNotDisposed();
+      // just_audio 本地代理取流诊断：上游 CDN 的状态码/Content-Type 直接决定
+      // AVPlayer 是否报 -11828（防盗链/缺类型头），落进应用诊断日志。
+      JustAudioProxyDiagnostics.onFetch = (uriSummary, status, type, length) {
+        DiagnosticLogger.instance.debug(
+          '[Proxy] $uriSummary status=$status type=$type len=$length',
+        );
+      };
       if (Platform.isWindows) {
         await WindowsAudioOutputDeviceService.restore();
         _ensureNotDisposed();

@@ -1445,9 +1445,13 @@ class AudioService {
     }
     _vnLufs = loudnessLufs;
     _vnPeakDb = loudnessPeakDb;
+    // iOS：覆盖 UA。代理会把播放器进来的请求头透传给上游（just_audio
+    // _proxyHandlerForUri），AVPlayer 的 AppleCoreMedia UA 会被 mcloud 等
+    // CDN 按防盗链拒绝（安卓透传 ExoPlayer UA 无此问题），统一换成应用 UA。
+    // headers 非空同时确保代理路径启用（双端本就默认启用）。
     await _activePlayer.setUrl(
       url,
-      headers: const {},
+      headers: Platform.isIOS ? const {'User-Agent': 'MD3Music'} : const {},
       initialPosition: initialPosition ?? Duration.zero,
       tag: tag,
     );

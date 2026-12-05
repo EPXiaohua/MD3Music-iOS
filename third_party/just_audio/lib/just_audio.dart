@@ -4191,11 +4191,32 @@ _ProxyHandler _proxyHandlerForSource(StreamAudioSource source) {
 }
 
 /// A proxy handler for serving audio from a URI with optional headers.
+/// 代理取流诊断钩子宿主（详见 _proxyHandlerForUri 内 reportFetch）。
+class JustAudioProxyDiagnostics {
+  static void Function(
+    String uriSummary,
+    int statusCode,
+    String? contentType,
+    int? contentLength,
+  )? onFetch;
+}
+
 _ProxyHandler _proxyHandlerForUri(
   Uri uri, {
   Map<String, String>? headers,
   String? userAgent,
 }) {
+  // 诊断钩子：代理向上游取流的响应概要。宿主 app 可注入（如写入应用诊断
+  // 日志），用于排查 CDN 对特定 UA/响应头的拒绝（iOS 播放器被防盗链拦时
+  // 表现为 -11828）。uri 只取 host + 截断的 path，避免泄露签名参数。
+  void reportFetch(Uri u, int statusCode, String? contentType, int? length) {
+    final cb = JustAudioProxyDiagnostics.onFetch;
+    if (cb == null) return;
+    final summary =
+        '${u.host}${u.path.isEmpty ? '' : u.path.substring(0, u.path.length.clamp(0, 48))}';
+    cb(summary, statusCode, contentType, length);
+  }
+
   // Keep redirected [Uri] to speed-up requests
   Uri? redirectedUri;
   Future<void> handler(_ProxyHttpServer server, HttpRequest request) async {
@@ -4215,6 +4236,12 @@ _ProxyHandler _proxyHandlerForUri(
       if (originResponse.redirects.isNotEmpty) {
         redirectedUri = originResponse.redirects.last.location;
       }
+      reportFetch(
+        redirectedUri ?? uri,
+        originResponse.statusCode,
+        originResponse.headers.value(HttpHeaders.contentTypeHeader),
+        originResponse.contentLength,
+      );
 
       request.response.headers.clear();
       originResponse.headers.forEach((name, value) {
