@@ -817,8 +817,10 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 画中画模式：只渲染纯视频（隐藏 AppBar 与其余 UI），窗口比例即视频比例
-    if (PipService.instance.isPipMode.value) {
+    // 画中画模式：只渲染纯视频（隐藏 AppBar 与其余 UI），窗口比例即视频比例。
+    // 仅 Android：安卓 PiP 窗口渲染的就是 Flutter 界面本身，必须切纯视频。
+    // iOS 的 PiP 是独立系统浮窗（接管 AVPlayer），应用内保持原 MV 页面不变。
+    if (PipService.instance.isPipMode.value && Platform.isAndroid) {
       return _buildPipBody();
     }
     // 页面级全屏：只渲染视频 + 弹幕层（弹幕在同一棵子树内，全屏可见）

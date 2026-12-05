@@ -34,6 +34,12 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// 「自动画中画」标记（Dart setVideoActive(active:true) 置位）。
   private var autoPipArmed = false
 
+  /// 退后台前 MV 是否在播（willResignActive 时快照）。
+  /// iOS 系统会在场景退后台时自动暂停视频（AVKit 文档行为），随后才启动
+  /// 自动 PiP —— 表现为 PiP 窗口出现即暂停。PiP 启动后按快照恢复播放。
+  private var wasPlayingBeforeBackground = false
+  private var resignActiveObserver: NSObjectProtocol?
+
   private override init() {
     super.init()
   }
@@ -199,6 +205,17 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
       // 置于最上层：肉眼不可见，但层级判定不会被 Flutter 内容遮住。
       root.addSubview(host)
     }
+    // 订阅退后台通知：快照播放状态（系统暂停发生在 didEnterBackground，
+    // resignActive 时 rate 还是真实值），供 PiP 启动后恢复。
+    if resignActiveObserver == nil {
+      resignActiveObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.willResignActiveNotification,
+        object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self, let player = self.boundPlayer else { return }
+        self.wasPlayingBeforeBackground = player.rate > 0
+      }
+    }
     NSLog("[MD3Music] mv pip bound to video player")
     return true
   }
@@ -211,6 +228,10 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     hostView?.removeFromSuperview()
     hostView = nil
     boundPlayer = nil
+    if let observer = resignActiveObserver {
+      NotificationCenter.default.removeObserver(observer)
+      resignActiveObserver = nil
+    }
   }
 
   // MARK: - AVPictureInPictureControllerDelegate
@@ -225,12 +246,26 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
+    // 系统在退后台时已自动暂停视频（见 wasPlayingBeforeBackground 注释），
+    // PiP 启动后若退后台前在播则恢复，保证 PiP 窗口内容继续播放。
+    // 竞态兜底：系统暂停可能晚于 willStart 回调，延迟再查一次（仅 PiP 内）。
+    if wasPlayingBeforeBackground, let player = boundPlayer {
+      if player.rate == 0 { player.play() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        guard let self, self.boundPlayer === player, self.wasPlayingBeforeBackground,
+          pictureInPictureController.isPictureInPictureActive,
+          player.rate == 0
+        else { return }
+        player.play()
+      }
+    }
     notifyPipMode(true)
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
+    wasPlayingBeforeBackground = false
     notifyPipMode(false)
   }
 
@@ -238,6 +273,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: Error
   ) {
+    wasPlayingBeforeBackground = false
     notifyPipMode(false)
     NSLog("[MD3Music] mv pip start failed: \(error.localizedDescription)")
   }
