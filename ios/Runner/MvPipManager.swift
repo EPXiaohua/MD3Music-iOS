@@ -47,6 +47,15 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// 主动暂停，必须尊重。
   private var rateObserver: NSKeyValueObservation?
 
+  /// 原生链路诊断：NSLog + 回传 Dart 侧 DiagnosticLogger（诊断导出包只含
+  /// 应用日志，原生 NSLog 用户抓不到，经通道写入可随诊断一起导出）。
+  private func diagLog(_ message: String) {
+    NSLog("[MD3Music] \(message)")
+    DispatchQueue.main.async { [weak self] in
+      self?.channel?.invokeMethod("debugLog", arguments: message)
+    }
+  }
+
   private override init() {
     super.init()
   }
@@ -115,11 +124,15 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   }
 
   private func startPip() {
-    guard prepareIfNeeded(), let pip = pipController else { return }
+    guard prepareIfNeeded(), let pip = pipController else {
+      diagLog("mv pip: startPip failed — player/controller not ready")
+      return
+    }
     if pip.isPictureInPicturePossible {
+      diagLog("mv pip: startPip (possible=true)")
       pip.startPictureInPicture()
     } else {
-      NSLog("[MD3Music] pip start skipped — not possible yet")
+      diagLog("mv pip: startPip skipped — not possible yet")
     }
   }
 
@@ -134,7 +147,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// 「不支持画中画」，不影响播放。
   private func resolveActiveVideoPlayer() -> AVPlayer? {
     guard let vc = Self.findFlutterViewController() else {
-      NSLog("[MD3Music] mv pip: flutter vc not found")
+      diagLog("mv pip: flutter vc not found")
       return nil
     }
     // FlutterViewController 实现了 FlutterPluginRegistry（代理到引擎注册表），
@@ -143,7 +156,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     // unrecognized selector 闪退。
     let registry = vc as? FlutterPluginRegistry
     guard let published = registry?.valuePublished(byPlugin: "VideoPlayerPlugin") else {
-      NSLog("[MD3Music] mv pip: VideoPlayerPlugin instance not published")
+      diagLog("mv pip: VideoPlayerPlugin instance not published")
       return nil
     }
     var best: (id: Int64, player: AVPlayer)?
@@ -178,7 +191,9 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
       break
     }
     if best == nil {
-      NSLog("[MD3Music] mv pip: no video player in plugin registry (dict missing or player nil)")
+      diagLog("mv pip: no video player in plugin registry (dict missing or player nil)")
+    } else {
+      diagLog("mv pip: player resolved (id=\(best!.id))")
     }
     return best?.player
   }
@@ -251,10 +266,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
           self.pipController?.isPictureInPictureActive != true,
           p.rate == 0
         else { return }
+        self.diagLog("mv pip: system pause during transition → resume")
         p.play()
       }
     }
-    NSLog("[MD3Music] mv pip bound to video player")
+    diagLog("mv pip bound to video player")
     return true
   }
 
@@ -290,8 +306,10 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     // PiP 启动时按退后台快照恢复。rate KVO 已覆盖主路径（见其注释）。
     if wasPlayingBeforeBackground, let player = boundPlayer, player.rate == 0,
       !pictureInPictureController.isPictureInPictureActive {
+      diagLog("mv pip: willStart fallback resume (rate=0)")
       player.play()
     }
+    diagLog("mv pip will start (active=\(pictureInPictureController.isPictureInPictureActive))")
     notifyPipMode(true)
   }
 
@@ -300,6 +318,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   ) {
     wasPlayingBeforeBackground = false
     notifyPipMode(false)
+    diagLog("mv pip stopped")
   }
 
   func pictureInPictureController(
@@ -308,6 +327,6 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   ) {
     wasPlayingBeforeBackground = false
     notifyPipMode(false)
-    NSLog("[MD3Music] mv pip start failed: \(error.localizedDescription)")
+    diagLog("mv pip start failed: \(error.localizedDescription)")
   }
 }

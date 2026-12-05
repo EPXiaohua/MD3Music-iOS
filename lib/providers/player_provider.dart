@@ -4943,26 +4943,38 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     String? quality,
     bool updateActualQuality = true,
   }) async {
-    try {
-      final cloudResult = await apiClient.getUserCloudUrl(
-        song.id,
-        albumId: song.albumId,
-        name: song.title,
-        albumAudioId: song.albumAudioId,
-      );
-      if (cloudResult != null) {
-        final data = cloudResult['data'];
-        if (data is Map<String, dynamic>) {
-          final rawUrl = data['url'];
-          if (rawUrl is String && rawUrl.isNotEmpty) {
-            return rawUrl;
-          }
-          if (rawUrl is List && rawUrl.isNotEmpty) {
-            return rawUrl.first.toString();
-          }
+    // mcloud 上游偶发 Socket is not connected（os error 57），重试一次再兜底
+    Map<String, dynamic>? cloudResult;
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      try {
+        cloudResult = await apiClient.getUserCloudUrl(
+          song.id,
+          albumId: song.albumId,
+          name: song.title,
+          albumAudioId: song.albumAudioId,
+        );
+        if (cloudResult != null) break;
+      } catch (e) {
+        DiagnosticLogger.instance.debug(
+          '[Cloud] userCloudUrl 第 $attempt 次失败: $e',
+        );
+      }
+      if (attempt == 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+      }
+    }
+    if (cloudResult != null) {
+      final data = cloudResult['data'];
+      if (data is Map<String, dynamic>) {
+        final rawUrl = data['url'];
+        if (rawUrl is String && rawUrl.isNotEmpty) {
+          return _normalizeCloudUrl(rawUrl);
+        }
+        if (rawUrl is List && rawUrl.isNotEmpty) {
+          return _normalizeCloudUrl(rawUrl.first.toString());
         }
       }
-    } catch (_) {}
+    }
 
     // 回退到通用 /song/url
     try {
@@ -4978,6 +4990,32 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
     } catch (_) {}
     return null;
+  }
+
+  /// 云盘播放链接规范化：mcloud 返回的 URL 常含未转义字符（用户上传文件名
+  /// 里的空格/中文/括号等）。AVPlayer 对未转义 URL 直接 -11828 Cannot Open，
+  /// ExoPlayer 则宽容——iOS 专属播放失败的标准差异点。统一经 Uri 重建补全
+  /// 百分号编码（已编码的 %XX 不会被二次编码）。
+  String _normalizeCloudUrl(String rawUrl) {
+    final summary = () {
+      try {
+        final u = Uri.parse(rawUrl);
+        return '${u.scheme}://${u.host}${u.path} (len=${rawUrl.length})';
+      } catch (_) {
+        return 'unparseable(len=${rawUrl.length})';
+      }
+    }();
+    try {
+      final uri = Uri.parse(rawUrl);
+      if (uri.isAbsolute && uri.host.isNotEmpty) {
+        // Uri.toString() 会对 path/query 重新按 RFC 编码（空格→%20 等）
+        final normalized = uri.toString();
+        DiagnosticLogger.instance.debug('[Cloud] url: $summary');
+        return normalized;
+      }
+    } catch (_) {}
+    DiagnosticLogger.instance.debug('[Cloud] url: $summary (未规范化)');
+    return rawUrl;
   }
 
   /// 云盘封面内嵌在音频文件中（API 不返回封面 URL），播放后异步提取。

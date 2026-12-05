@@ -4338,7 +4338,13 @@ class KugouApiClient {
     if (albumId != null) params['album_id'] = albumId;
     if (name != null) params['name'] = name;
     if (albumAudioId != null) params['album_audio_id'] = albumAudioId;
-    return await _get(KugouEndpoints.userCloudUrl, queryParameters: params);
+    // noCache：播放链接是带时效签名的，服务端 apicache 若命中旧缓存会返回
+    // 过期链接（表现为 AVPlayer -11828 Cannot Open），必须绕过。
+    return await _get(
+      KugouEndpoints.userCloudUrl,
+      queryParameters: params,
+      noCache: true,
+    );
   }
 
   /// 获取用户上传到酷狗云盘的音乐列表。

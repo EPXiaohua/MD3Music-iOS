@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'diagnostic_logger.dart';
+
 /// MV 画中画服务：通过原生 MethodChannel 控制 Android 画中画（API 26+）。
 ///
 /// - [enterPip]：手动进入画中画（MV 页画中画按钮）。
@@ -24,6 +26,10 @@ class PipService {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onPipModeChanged') {
         isPipMode.value = call.arguments as bool? ?? false;
+      } else if (call.method == 'debugLog') {
+        // 原生 PiP 链路诊断：导出的诊断日志包不含原生日志，原生侧把关键
+        // 状态（绑定/启动/失败点）经此通道落进应用诊断日志
+        DiagnosticLogger.instance.debug('[MvPip] ${call.arguments}');
       }
     });
   }
