@@ -44,8 +44,10 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   /// 启动、数秒后视频被暂停 → 无音频 → 进程挂起 → PiP 被终止）。该窗口内
   /// 即使 PiP 已激活，rate→0 也视为系统暂停并自动恢复；窗口结束后交还
   /// 给用户（PiP 窗口里的主动暂停必须尊重）。
+  /// 触发点两处：退后台（didEnterBackground）与手动/自动 PiP 启动
+  /// （startPip / willStart——前台启动也会遇到系统暂停，实测存在）。
   private var backgroundTransitionUntil: Date?
-  private static let backgroundTransitionGrace: TimeInterval = 2.0
+  private static let backgroundTransitionGrace: TimeInterval = 4.0
   private var backgroundEnterObserver: NSObjectProtocol?
 
   /// 播放速率观察：系统在退后台瞬间自动暂停视频（rate→0），此时 PiP 尚未
@@ -142,6 +144,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     }
     if pip.isPictureInPicturePossible {
       diagLog("mv pip: startPip (possible=true)")
+      // 前台手动 PiP 也有过渡窗：实测 PiP 激活后数秒内系统仍可能暂停视频
+      // （被暂停→无音频→进程挂起→PiP 被终止），窗口内的 rate→0 一律恢复
+      backgroundTransitionUntil = Date().addingTimeInterval(
+        Self.backgroundTransitionGrace
+      )
       pip.startPictureInPicture()
     } else {
       diagLog("mv pip: startPip skipped — not possible yet")
@@ -288,6 +295,13 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     rateObserver = player.observe(\.rate, options: [.new]) { [weak self] p, _ in
       DispatchQueue.main.async {
         guard let self else { return }
+        // armed 期间记录所有速率变化：定位「谁在暂停视频」（rate KVO 只在
+        // 变化时触发，不刷屏）
+        if self.autoPipArmed {
+          self.diagLog(
+            "mv pip rate=\(p.rate) (pipActive=\(self.pipController?.isPictureInPictureActive == true))"
+          )
+        }
         let pipActive = self.pipController?.isPictureInPictureActive == true
         let inTransitionWindow = self.backgroundTransitionUntil.map {
           Date() < $0
@@ -344,7 +358,13 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
       diagLog("mv pip: willStart fallback resume (rate=0)")
       player.play()
     }
-    diagLog("mv pip will start (active=\(pictureInPictureController.isPictureInPictureActive))")
+    // 自动 PiP 路径同样开启过渡窗（与 startPip 对齐）
+    backgroundTransitionUntil = Date().addingTimeInterval(
+      Self.backgroundTransitionGrace
+    )
+    diagLog(
+      "mv pip will start (active=\(pictureInPictureController.isPictureInPictureActive), rate=\(boundPlayer?.rate ?? -1))"
+    )
     notifyPipMode(true)
   }
 
@@ -352,6 +372,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     wasPlayingBeforeBackground = false
+    backgroundTransitionUntil = nil
     notifyPipMode(false)
     diagLog("mv pip stopped")
   }
@@ -361,6 +382,7 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     failedToStartPictureInPictureWithError error: Error
   ) {
     wasPlayingBeforeBackground = false
+    backgroundTransitionUntil = nil
     notifyPipMode(false)
     diagLog("mv pip start failed: \(error.localizedDescription)")
   }
