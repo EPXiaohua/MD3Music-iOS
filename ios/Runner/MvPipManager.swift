@@ -141,6 +141,9 @@ final class MvPipManager: NSObject,
     }
     if prepareIfNeeded() {
       pipController?.canStartPictureInPictureAutomaticallyFromInline = true
+      // 退后台自动 PiP 不经过 startPip：层空时系统同样 -1003 拒绝，
+      // 这里补拉首帧（已有帧则跳过）。
+      primeFirstFrame()
     }
   }
 
@@ -154,9 +157,19 @@ final class MvPipManager: NSObject,
       backgroundTransitionUntil = Date().addingTimeInterval(
         Self.backgroundTransitionGrace)
       startDisplayLink()
+      primeFirstFrame()
       pip.startPictureInPicture()
     } else {
       diagLog("mv pip: startPip skipped — not possible yet")
+    }
+  }
+
+  /// 立即拉一帧入队（不等 vsync）：PiP 启动瞬间层内必须有内容，否则系统
+  /// PegasusErrorDomain -1003 拒绝启动。hasNewPixelBuffer 守卫使重复调用
+  /// 无副作用（无新帧时直接返回）。
+  private func primeFirstFrame() {
+    if lastEnqueuePTS == nil {
+      displayLinkTick()
     }
   }
 
