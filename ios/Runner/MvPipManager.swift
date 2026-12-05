@@ -256,7 +256,7 @@ final class MvPipManager: NSObject,
     // 否则 isPictureInPicturePossible 恒为 false（PiP 永远无法启动）。
     var timebase: CMTimebase?
     CMTimebaseCreateWithSourceClock(
-      allocator: nil, sourceClock: CMClock.hostTimeClock(),
+      allocator: nil, sourceClock: CMClock.hostTimeClock,
       timebaseOut: &timebase)
     layer.controlTimebase = timebase
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
