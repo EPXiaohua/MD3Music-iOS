@@ -7954,10 +7954,23 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 远程歌曲的 localPath 可能为 null（WebDAV），用旧写法会得到空 URL。
     final playbackUrl = resolvePlaybackUrlForSource(song);
     // 远程歌曲鉴权头：仅 WebDAV 且配置缓存命中时非空（经 just_audio 本地代理附加）
-    final headers = buildPlaybackHeaders(
+    var headers = buildPlaybackHeaders(
       remoteType: song.remoteType,
       remoteSourceId: song.remoteSourceId,
     );
+    // iOS 云盘：AVPlayer 直连 mcloud CDN 播放链接一律 -11828 Cannot Open
+    // （上游安卓代码与此完全一致，差异纯在内核——ExoPlayer 宽容、AVPlayer
+    // 与该 CDN 响应不兼容）。非空 headers 会启用 just_audio 本地代理：
+    // Dart HttpClient 拉上游流（与云盘封面提取同一网络栈，实测可达），
+    // AVPlayer 只访问 127.0.0.1 的干净 URL。安卓维持直连不受影响。
+    if (!kIsWeb &&
+        Platform.isIOS &&
+        song.isCloud &&
+        playbackUrl != null &&
+        playbackUrl.isNotEmpty &&
+        (headers == null || headers.isEmpty)) {
+      headers = <String, String>{'User-Agent': 'MD3Music'};
+    }
     // 本地歌曲的 artworkUri 是 local:// 或 content:// 格式，
     // just_audio 无法加载这些 URI 作为封面；系统通知封面由
     // AudioPlaybackService 通过 fallbackFilePath 提取内嵌封面处理

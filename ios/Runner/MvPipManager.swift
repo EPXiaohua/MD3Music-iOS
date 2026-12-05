@@ -40,6 +40,14 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   private var wasPlayingBeforeBackground = false
   private var resignActiveObserver: NSObjectProtocol?
 
+  /// 退后台过渡窗：系统暂停可能发生在 PiP 已激活之后（实测 12:00:47 PiP
+  /// 启动、数秒后视频被暂停 → 无音频 → 进程挂起 → PiP 被终止）。该窗口内
+  /// 即使 PiP 已激活，rate→0 也视为系统暂停并自动恢复；窗口结束后交还
+  /// 给用户（PiP 窗口里的主动暂停必须尊重）。
+  private var backgroundTransitionUntil: Date?
+  private static let backgroundTransitionGrace: TimeInterval = 2.0
+  private var backgroundEnterObserver: NSObjectProtocol?
+
   /// 播放速率观察：系统在退后台瞬间自动暂停视频（rate→0），此时 PiP 尚未
   /// 启动（isPictureInPictureActive == false）。armed 状态下立即恢复播放，
   /// 让「退后台 → PiP」交接无停顿（等 PiP 启动回调再恢复会有可感知的
@@ -113,7 +121,11 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
   private func setVideoActive(_ active: Bool) {
     autoPipArmed = active
     guard active else {
-      pipController?.canStartPictureInPictureAutomaticallyFromInline = false
+      // PiP 激活期间不动 canStart：Dart 在每次视频状态变化（含位置更新）
+      // 都会同步 active=false，若此刻撤销 canStart 可能连带终止进行中的 PiP
+      if pipController?.isPictureInPictureActive != true {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = false
+      }
       return
     }
     // 懒准备：MV 起播（Dart _syncPipActive）时绑定 player 并武装自动 PiP。
@@ -215,15 +227,19 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
 
   /// 绑定当前 AVPlayer 并构建 PiP 控制器（幂等；player 换了会重建）。
   /// 返回是否成功绑定。
+  ///
+  /// 快路径在前：boundPlayer 是 weak 引用，非 nil 即播放器仍存活（Dart 每次
+  /// 位置更新都会触发 setVideoActive，若每次都重新反射会以 100ms 频率刷屏）。
+  /// 旧 player 被 video_player dispose 后 weak 自动置 nil → 下次调用重新解析。
   @discardableResult
   private func prepareIfNeeded() -> Bool {
     guard AVPictureInPictureController.isPictureInPictureSupported() else {
       return false
     }
-    guard let player = resolveActiveVideoPlayer() else { return false }
-    if let pip = pipController, boundPlayer === player, playerLayer != nil {
+    if pipController != nil, boundPlayer != nil, playerLayer != nil {
       return true
     }
+    guard let player = resolveActiveVideoPlayer() else { return false }
     teardown()
 
     let layer = AVPlayerLayer(player: player)
@@ -256,17 +272,32 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
         self.wasPlayingBeforeBackground = player.rate > 0
       }
     }
-    // 订阅播放速率：退后台瞬间系统自动暂停（PiP 未激活）→ 立即恢复。
+    if backgroundEnterObserver == nil {
+      backgroundEnterObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification,
+        object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.backgroundTransitionUntil = Date().addingTimeInterval(
+          Self.backgroundTransitionGrace
+        )
+      }
+    }
+    // 订阅播放速率：退后台瞬间系统自动暂停 → 立即恢复（过渡窗内含 PiP
+    // 已激活的情况，见 backgroundTransitionUntil 注释）。
     rateObserver?.invalidate()
     rateObserver = player.observe(\.rate, options: [.new]) { [weak self] p, _ in
       DispatchQueue.main.async {
         guard let self else { return }
+        let pipActive = self.pipController?.isPictureInPictureActive == true
+        let inTransitionWindow = self.backgroundTransitionUntil.map {
+          Date() < $0
+        } ?? false
         guard self.autoPipArmed,
           UIApplication.shared.applicationState != .active,
-          self.pipController?.isPictureInPictureActive != true,
+          !pipActive || inTransitionWindow,
           p.rate == 0
         else { return }
-        self.diagLog("mv pip: system pause during transition → resume")
+        self.diagLog("mv pip: system pause during transition → resume (pipActive=\(pipActive))")
         p.play()
       }
     }
@@ -287,6 +318,10 @@ final class MvPipManager: NSObject, AVPictureInPictureControllerDelegate {
     if let observer = resignActiveObserver {
       NotificationCenter.default.removeObserver(observer)
       resignActiveObserver = nil
+    }
+    if let observer = backgroundEnterObserver {
+      NotificationCenter.default.removeObserver(observer)
+      backgroundEnterObserver = nil
     }
   }
 
