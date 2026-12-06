@@ -153,7 +153,10 @@ final class MvPipManager: NSObject,
       return
     }
     if pip.isPictureInPicturePossible {
-      diagLog("mv pip: startPip (possible=true)")
+      let dur = boundPlayer?.currentItem?.duration
+      diagLog(
+        "mv pip: startPip (possible=true, duration=\(dur?.seconds ?? -1), numeric=\(dur?.isNumeric ?? false), frame=\(String(describing: displayLayer?.frame ?? .zero)))"
+      )
       backgroundTransitionUntil = Date().addingTimeInterval(
         Self.backgroundTransitionGrace)
       startDisplayLink()
@@ -288,17 +291,15 @@ final class MvPipManager: NSObject,
     let layer = AVSampleBufferDisplayLayer()
     layer.backgroundColor = UIColor.black.cgColor
     layer.videoGravity = .resizeAspect
-    // sample-buffer 内容源的硬性要求：层必须持有 controlTimebase，
-    // 否则 isPictureInPicturePossible 恒为 false（PiP 永远无法启动）。
-    var timebase: CMTimebase?
-    CMTimebaseCreateWithSourceClock(
-      allocator: nil, sourceClock: CMClock.hostTimeClock,
-      timebaseOut: &timebase)
-    layer.controlTimebase = timebase
-    let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    // 对齐已验证可用的歌词/识曲悬浮窗配方：离屏宿主 + layer 显式 frame
+    //（0×0 frame 会被系统拒绝启动）+ 不设 controlTimebase（宿主进层级 +
+    // 帧常备即置位 possible，时间基由系统自管）。
+    let host = UIView(frame: CGRect(
+      x: -320 - 16, y: -8, width: 320, height: 180))
     host.backgroundColor = .clear
     host.isUserInteractionEnabled = false
     host.layer.addSublayer(layer)
+    layer.frame = host.bounds
     hostView = host
     displayLayer = layer
 
@@ -380,23 +381,16 @@ final class MvPipManager: NSObject,
     guard let player = boundPlayer, let item = player.currentItem,
       let output = videoOutput, let layer = displayLayer
     else { return }
-    // 同步层的 controlTimebase 到 AVPlayer 时钟（PiP 可启动性与
-    // 播放状态判定都依赖它）。
-    if let tb = layer.controlTimebase {
-      CMTimebaseSetRate(tb, rate: Float64(player.rate))
-    }
-    let itemTime = output.itemTime(forHostTime: CACurrentMediaTime())
-    if let tb = layer.controlTimebase {
-      CMTimebaseSetTime(tb, time: itemTime)
-    }
-    // 不用 hasNewPixelBuffer 守卫：手动 tick 时其 itemTime 映射可能未建立
-    // 导致永远 false、层永远空。copyPixelBuffer 在无新帧时返回 nil
-    //（alwaysCopiesPixelData 默认 false），效果等价且可靠。
+    // PTS 用 host 时钟（对齐歌词/识曲悬浮窗配方）：帧带 DisplayImmediately
+    // 到达即显示，单調递增不触发层的 PTS 回退拒绝；帧内容仍按 itemTime
+    // 从 video output 精确拷贝。
+    let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
+    let itemTime = output.itemTime(forHostTime: hostTime)
     guard
       let pb = output.copyPixelBuffer(
         forItemTime: itemTime, itemTimeForDisplay: nil)
     else { return }
-    enqueue(pb, itemTime: itemTime)
+    enqueue(pb, itemTime: hostTime)
   }
 
   /// CVPixelBuffer → CMSampleBuffer → displayLayer。
@@ -530,9 +524,13 @@ final class MvPipManager: NSObject,
   func pictureInPictureControllerTimeRangeForPlayback(
     _ pictureInPictureController: AVPictureInPictureController
   ) -> CMTimeRange {
-    let current = boundPlayer?.currentTime() ?? .zero
     let duration = boundPlayer?.currentItem?.duration ?? .zero
-    return CMTimeRange(start: current, duration: duration)
+    // duration 尚未加载/无限流时给系统合法区间（非法区间会被 Pegasus
+    // 以 -1003 拒绝启动）
+    if duration.isNumeric, duration.seconds.isFinite, duration.seconds > 0 {
+      return CMTimeRange(start: .zero, duration: duration)
+    }
+    return CMTimeRange(start: .zero, duration: .positiveInfinity)
   }
 
   func pictureInPictureController(
