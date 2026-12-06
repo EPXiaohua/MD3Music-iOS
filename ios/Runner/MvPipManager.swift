@@ -27,8 +27,9 @@ import UIKit
 ///   后台由系统原生完成「全屏 → 画中画」过渡；
 /// - `onPipModeChanged` 回调：进入/退出画中画通知 Dart。
 ///
-/// iOS 语义说明：iOS 画中画是独立系统浮窗，应用保持全屏（Android 是整个
-/// 应用窗口缩小，双端系统行为不同）。
+/// iOS 语义说明（对齐 Android 行为）：手动点画中画按钮 → 浮窗接管视频，
+/// 随后把应用送回桌面；上划退后台时若「播放 MV 时自动画中画」开启，
+/// 视频自动过渡为桌面浮窗；回前台浮窗关闭、视频还原到应用内。
 final class MvPipManager: NSObject,
   AVPictureInPictureControllerDelegate,
   AVPictureInPictureSampleBufferPlaybackDelegate {
@@ -68,12 +69,34 @@ final class MvPipManager: NSObject,
   private static let backgroundTransitionGrace: TimeInterval = 4.0
   private var backgroundEnterObserver: NSObjectProtocol?
 
+  /// 场景激活观察：真实退过后台再回前台时关闭浮窗还原应用内播放。
+  private var foregroundEnterObserver: NSObjectProtocol?
+
   /// 播放速率观察：armed 期间记录速率变化 + 过渡窗内自动恢复。
   private var rateObserver: NSKeyValueObservation?
 
-  /// 回前台自动还原：PiP 激活时应用回到前台则关闭浮窗（视频继续在
-  /// 应用内全屏播放），与 Android 行为一致。
-  private var foregroundEnterObserver: NSObjectProtocol?
+  // —— 对齐参考实现的启动/状态机制 ——
+
+  /// 启动请求挂起中：possible/首帧未就绪时记录意图，KVO 置位后由
+  /// startIfPending 补发；2 秒未就绪放弃（防陈旧请求意外触发）。
+  private var pendingStart = false
+  private var startGiveUpWork: DispatchWorkItem?
+
+  /// 手动进入 PiP 后是否随启动把应用送后台（点按钮 → 浮窗接管视频 +
+  /// 应用回桌面，与 Android「点击画中画就缩到桌面」对齐）。
+  private var backgroundOnStart = false
+
+  /// 层已有帧（PiP 显示黑窗的防线 + 自动过渡标志的启用条件）。
+  private var hasFrame = false
+
+  /// isPictureInPicturePossible KVO：置位时补发挂起的启动请求。
+  private var possibleObservation: NSKeyValueObservation?
+
+  /// 是否真实经历过退后台（防前台短暂失活——如系统弹窗——误关 PiP）。
+  private var enteredBackground = false
+
+  /// PiP 激活期间节流刷新播放状态（时长/进度/暂停态显示）。
+  private var lastPlaybackStateInvalidate: Double = 0
 
   /// 原生链路诊断：NSLog + 回传 Dart 侧 DiagnosticLogger。
   private func diagLog(_ message: String) {
@@ -106,6 +129,22 @@ final class MvPipManager: NSObject,
     return nil
   }
 
+  /// 与 home 手势等效地把应用送后台：iOS 无公开 API，走 UIApplication
+  /// 私有 suspend（参考实现同款做法）。
+  private static func moveToBackground() {
+    UIControl().sendAction(
+      #selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
+  }
+
+  /// 宿主窗口：根为 FlutterViewController 的窗口，兜底 keyWindow。
+  private static func hostWindow() -> UIWindow? {
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+    return windows.first { $0.rootViewController is FlutterViewController }
+      ?? windows.first { $0.isKeyWindow }
+  }
+
   func attach(messenger: FlutterBinaryMessenger) {
     guard channel == nil else { return }
     let ch = FlutterMethodChannel(
@@ -122,7 +161,9 @@ final class MvPipManager: NSObject,
     case "isPipSupported":
       result(AVPictureInPictureController.isPictureInPictureSupported())
     case "enterPip":
-      startPip()
+      // 手动路径：PiP 启动成功后把应用送后台（参考实现同款行为，
+      // 与 Android「点击画中画就缩到桌面」对齐）。
+      startPip(backgroundOnStart: true)
       result(nil)
     case "setVideoActive":
       let args = call.arguments as? [String: Any]
@@ -144,31 +185,76 @@ final class MvPipManager: NSObject,
       return
     }
     if prepareIfNeeded() {
-      pipController?.canStartPictureInPictureAutomaticallyFromInline = true
+      updateAutoEnterFlag()
       // 退后台自动 PiP 不经过 startPip：层空时系统同样 -1003 拒绝，
       // 这里补拉首帧（已有帧则跳过）。
       primeFirstFrame()
     }
   }
 
-  private func startPip() {
+  /// 自动过渡标志仅在层已有帧时启用（参考实现同款：无帧时系统既可能
+  /// -1003 拒绝，也可能显示黑窗）。
+  private func updateAutoEnterFlag() {
+    pipController?.canStartPictureInPictureAutomaticallyFromInline =
+      autoPipArmed && hasFrame
+  }
+
+  private func startPip(backgroundOnStart: Bool = false) {
     guard prepareIfNeeded(), let pip = pipController else {
       diagLog("mv pip: startPip failed — player/controller not ready")
       return
     }
-    if pip.isPictureInPicturePossible {
+    guard !pip.isPictureInPictureActive else { return }
+    self.backgroundOnStart = backgroundOnStart
+    backgroundTransitionUntil = Date().addingTimeInterval(
+      Self.backgroundTransitionGrace)
+    startDisplayLink()
+    primeFirstFrame()
+    if pip.isPictureInPicturePossible, hasFrame {
       let dur = boundPlayer?.currentItem?.duration
       diagLog(
         "mv pip: startPip (possible=true, duration=\(dur?.seconds ?? -1), numeric=\(dur?.isNumeric ?? false), frame=\(String(describing: displayLayer?.frame ?? .zero)))"
       )
-      backgroundTransitionUntil = Date().addingTimeInterval(
-        Self.backgroundTransitionGrace)
-      startDisplayLink()
-      primeFirstFrame()
+      pendingStart = false
+      cancelStartGiveUp()
       pip.startPictureInPicture()
     } else {
-      diagLog("mv pip: startPip skipped — not possible yet")
+      // possible/首帧未就绪：挂起请求，KVO 置位或帧泵出帧后补发，
+      // 2 秒未就绪放弃（防陈旧请求在意外时机触发 PiP）。
+      diagLog(
+        "mv pip: startPip pending (possible=\(pip.isPictureInPicturePossible), hasFrame=\(hasFrame))"
+      )
+      pendingStart = true
+      scheduleStartGiveUp()
     }
+  }
+
+  /// possible 置位/首帧就绪后补发挂起的启动请求（KVO 与帧泵两处触发）。
+  private func startIfPending() {
+    guard pendingStart, hasFrame, let pip = pipController,
+      pip.isPictureInPicturePossible, !pip.isPictureInPictureActive
+    else { return }
+    pendingStart = false
+    cancelStartGiveUp()
+    diagLog("mv pip: startIfPending → startPictureInPicture")
+    pip.startPictureInPicture()
+  }
+
+  private func scheduleStartGiveUp() {
+    cancelStartGiveUp()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.pendingStart else { return }
+      self.pendingStart = false
+      self.backgroundOnStart = false
+      self.diagLog("mv pip: start gave up — not possible in 2s")
+    }
+    startGiveUpWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+  }
+
+  private func cancelStartGiveUp() {
+    startGiveUpWork?.cancel()
+    startGiveUpWork = nil
   }
 
   /// 立即拉一帧入队（不等 vsync）：PiP 启动瞬间层内必须有内容，否则系统
@@ -295,15 +381,34 @@ final class MvPipManager: NSObject,
     let layer = AVSampleBufferDisplayLayer()
     layer.backgroundColor = UIColor.black.cgColor
     layer.videoGravity = .resizeAspect
-    // 对齐已验证可用的歌词/识曲悬浮窗配方：离屏宿主 + layer 显式 frame
-    //（0×0 frame 会被系统拒绝启动）+ 不设 controlTimebase（宿主进层级 +
-    // 帧常备即置位 possible，时间基由系统自管）。
-    let host = UIView(frame: CGRect(
-      x: -320 - 16, y: -8, width: 320, height: 180))
+    // 对齐参考实现：源层放在窗口底层（Flutter 视图之下）的视频区域——
+    // 系统的启动/停止动画与「内联层」识别（自动过渡）都以它为基准，
+    // 离屏/零尺寸层会让自动过渡失效、动画错位。
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
     host.backgroundColor = .clear
     host.isUserInteractionEnabled = false
     host.layer.addSublayer(layer)
     layer.frame = host.bounds
+    if let window = Self.hostWindow() {
+      let pres = item.presentationSize
+      let aspect: CGFloat =
+        pres.width > 0 && pres.height > 0
+        ? CGFloat(pres.width / pres.height) : 16.0 / 9.0
+      let bounds = window.bounds
+      var size = CGSize(width: bounds.width, height: bounds.width / aspect)
+      if size.height > bounds.height {
+        size = CGSize(width: bounds.height * aspect, height: bounds.height)
+      }
+      let y =
+        bounds.height > bounds.width
+        ? window.safeAreaInsets.top : (bounds.height - size.height) / 2
+      host.frame = CGRect(
+        x: (bounds.width - size.width) / 2, y: y,
+        width: size.width, height: size.height)
+      layer.frame = host.bounds
+      // Flutter 视图之下：在窗口层级里但不被看见
+      window.insertSubview(host, at: 0)
+    }
     hostView = host
     displayLayer = layer
 
@@ -326,9 +431,14 @@ final class MvPipManager: NSObject,
         sampleBufferDisplayLayer: layer, playbackDelegate: self))
     pipController?.delegate = self
 
-    if let root = Self.findFlutterViewController()?.view {
-      root.addSubview(host)
+    // possible 置位观察：挂起的启动请求（首帧/possible 未就绪时）由此补发
+    possibleObservation?.invalidate()
+    possibleObservation = pipController?.observe(
+      \.isPictureInPicturePossible
+    ) { [weak self] _, _ in
+      DispatchQueue.main.async { self?.startIfPending() }
     }
+
     if resignActiveObserver == nil {
       resignActiveObserver = NotificationCenter.default.addObserver(
         forName: UIApplication.willResignActiveNotification,
@@ -355,6 +465,10 @@ final class MvPipManager: NSObject,
         guard let self else { return }
         self.backgroundTransitionUntil = Date().addingTimeInterval(
           Self.backgroundTransitionGrace)
+        // 真实退后台才记标记（通知在 PiP 停止时也可能发出）
+        if UIApplication.shared.applicationState == .background {
+          self.enteredBackground = true
+        }
         // 兜底：resign active 时 possible 尚未置位（帧泵刚建）则再试一次
         if self.autoPipArmed, self.wasPlayingBeforeBackground,
           self.pipController?.isPictureInPictureActive != true {
@@ -362,15 +476,15 @@ final class MvPipManager: NSObject,
         }
       }
     }
+    // 回前台还原：仅在真实退过后台再回来时关闭浮窗（参考实现同款，
+    // 用 enteredBackground 标记防止前台短暂失活——如系统弹窗——误关）。
     if foregroundEnterObserver == nil {
       foregroundEnterObserver = NotificationCenter.default.addObserver(
-        forName: UIApplication.didBecomeActiveNotification,
+        forName: UIApplication.didActivateNotification,
         object: nil, queue: .main
       ) { [weak self] _ in
-        guard let self else { return }
-        // 应用回到前台时 PiP 仍在运行：关闭浮窗还原应用内播放。
-        // （手动按钮路径不受影响——按钮启动时应用本来就处于 active，
-        // 不会触发 didBecomeActive。）
+        guard let self, self.enteredBackground else { return }
+        self.enteredBackground = false
         if self.pipController?.isPictureInPictureActive == true {
           self.diagLog("mv pip: foreground → stop pip (restore in-app)")
           self.pipController?.stopPictureInPicture()
@@ -469,7 +583,15 @@ final class MvPipManager: NSObject,
       let pb = output.copyPixelBuffer(
         forItemTime: itemTime, itemTimeForDisplay: nil)
     else { return }
-    enqueue(pb, itemTime: hostTime)
+    // 帧 PTS 取时间基时间（参考实现同款：与进度条显示同一时间轴）
+    let pts = layer.controlTimebase.map { CMTimebaseGetTime($0) } ?? hostTime
+    enqueue(pb, itemTime: pts)
+    // PiP 激活期间节流刷新播放状态（时长/进度/暂停态显示）
+    if pipController?.isPictureInPictureActive == true,
+      hostTime.seconds - lastPlaybackStateInvalidate > 0.5 {
+      lastPlaybackStateInvalidate = hostTime.seconds
+      pipController?.invalidatePlaybackState()
+    }
   }
 
   /// CVPixelBuffer → CMSampleBuffer → displayLayer。
@@ -503,11 +625,24 @@ final class MvPipManager: NSObject,
       value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldPropagate)
     layer.enqueue(sample)
     lastEnqueuePTS = itemTime.seconds
+    if !hasFrame {
+      hasFrame = true
+      // 首帧就绪：启用自动过渡标志 + 补发挂起的启动请求
+      updateAutoEnterFlag()
+      startIfPending()
+    }
   }
 
   private func teardown() {
     pipController?.delegate = nil
     pipController = nil
+    possibleObservation?.invalidate()
+    possibleObservation = nil
+    pendingStart = false
+    cancelStartGiveUp()
+    backgroundOnStart = false
+    hasFrame = false
+    enteredBackground = false
     stopDisplayLink()
     stopBackgroundFrameTimer()
     if let item = boundPlayer?.currentItem, let output = videoOutput {
@@ -560,6 +695,17 @@ final class MvPipManager: NSObject,
     notifyPipMode(true)
   }
 
+  func pictureInPictureControllerDidStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    // 手动路径：PiP 已接管视频，把应用送回桌面（参考实现同款——
+    // 与 Android「点击画中画就缩到桌面」对齐）。
+    if backgroundOnStart {
+      backgroundOnStart = false
+      Self.moveToBackground()
+    }
+  }
+
   func pictureInPictureControllerDidStopPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
@@ -577,6 +723,8 @@ final class MvPipManager: NSObject,
   ) {
     wasPlayingBeforeBackground = false
     backgroundTransitionUntil = nil
+    pendingStart = false
+    backgroundOnStart = false
     stopDisplayLink()
     stopBackgroundFrameTimer()
     notifyPipMode(false)
@@ -600,6 +748,7 @@ final class MvPipManager: NSObject,
     setPlaying playing: Bool
   ) {
     if playing { boundPlayer?.play() } else { boundPlayer?.pause() }
+    pictureInPictureController.invalidatePlaybackState()
   }
 
   func pictureInPictureControllerIsPlaybackPaused(
