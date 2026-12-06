@@ -262,6 +262,19 @@ final class MvPipManager: NSObject,
     videoOutput = output
     boundPlayer = player
 
+    // sample-buffer PiP 的启动资格：进程必须持有**活跃**的播放会话。
+    // MV 打开时背景音乐被暂停，若会话已被去激活，系统 Pegasus 后端以
+    // -1003 拒绝启动（即便 possible 已置位）。这里激活 .playback 会话。
+    do {
+      let session = AVAudioSession.sharedInstance()
+      if session.category != .playback {
+        try session.setCategory(.playback, mode: .moviePlayback)
+      }
+      try session.setActive(true)
+    } catch {
+      diagLog("mv pip: audio session activate failed: \(error.localizedDescription)")
+    }
+
     let layer = AVSampleBufferDisplayLayer()
     layer.backgroundColor = UIColor.black.cgColor
     layer.videoGravity = .resizeAspect
