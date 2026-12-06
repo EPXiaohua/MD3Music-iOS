@@ -1402,6 +1402,38 @@ final class LyricsPipManager: NSObject {
     result(nil)
   }
 
+  /// MV 画中画启动前挂起本悬浮窗（主线程同步调用）：系统同一进程只允许
+  /// 一个 PiP 会话并存，第二个 startPictureInPicture 会被 Pegasus 以
+  /// -1003 拒绝。控制器建后常驻不拆，因此这里主动拆除全部基础设施；
+  /// 之后用户再开歌词窗时由 buildInfrastructureIfNeeded 懒重建。
+  func suspendForExternalPip() {
+    let wasActive = pipController?.isPictureInPictureActive == true
+    let hadInfra = wasActive || pipController != nil || hostView != nil
+    if wasActive {
+      // 先停系统侧会话（控制器随即释放，PiP 浮窗由系统关闭）
+      pipController?.stopPictureInPicture()
+    }
+    startRetry?.cancel()
+    startRetry = nil
+    stopFrameLoop()
+    state = .idle
+    pendingIntent = nil
+    awaitingStartCallback = false
+    pipController?.delegate = nil
+    pipController = nil
+    delegateHolder = nil
+    sampleLayer.removeFromSuperlayer()
+    hostView?.removeFromSuperview()
+    hostView = nil
+    hasPainted = false
+    if wasActive {
+      notifyState(active: false)
+    }
+    if hadInfra {
+      NSLog("[MD3Music] lyrics pip suspended for external pip (wasActive=\(wasActive))")
+    }
+  }
+
   private func notifyState(active: Bool) {
     channel?.invokeMethod("state", arguments: ["active": active])
   }

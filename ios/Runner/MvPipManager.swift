@@ -238,12 +238,22 @@ final class MvPipManager: NSObject,
     return nil
   }
 
+  /// 系统同一进程同时只允许一个活跃 PiP 会话：歌词/识曲悬浮窗的控制器
+  /// 建后常驻不拆，会让本 PiP 的 startPictureInPicture 被 Pegasus 以
+  /// -1003 拒绝。MV PiP 准备/启动前先挂起并拆除它们的全部基础设施
+  ///（闲置时由各自的 buildInfrastructureIfNeeded 懒重建）。
+  private func suspendOtherPips() {
+    LyricsPipManager.shared.suspendForExternalPip()
+    SongRecognitionPipManager.shared.suspendForExternalPip()
+  }
+
   /// 绑定当前 AVPlayer 并构建 sample-buffer PiP（幂等；player 换了会重建）。
   @discardableResult
   private func prepareIfNeeded() -> Bool {
     guard AVPictureInPictureController.isPictureInPictureSupported() else {
       return false
     }
+    suspendOtherPips()
     if pipController != nil, boundPlayer != nil, videoOutput != nil,
       displayLayer != nil {
       return true
