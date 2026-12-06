@@ -385,7 +385,7 @@ final class MvPipManager: NSObject,
     // 到达即显示，单調递增不触发层的 PTS 回退拒绝；帧内容仍按 itemTime
     // 从 video output 精确拷贝。
     let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
-    let itemTime = output.itemTime(forHostTime: hostTime)
+    let itemTime = output.itemTime(forHostTime: hostTime.seconds)
     guard
       let pb = output.copyPixelBuffer(
         forItemTime: itemTime, itemTimeForDisplay: nil)
