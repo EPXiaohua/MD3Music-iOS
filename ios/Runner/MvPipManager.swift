@@ -71,6 +71,10 @@ final class MvPipManager: NSObject,
   /// 播放速率观察：armed 期间记录速率变化 + 过渡窗内自动恢复。
   private var rateObserver: NSKeyValueObservation?
 
+  /// 回前台自动还原：PiP 激活时应用回到前台则关闭浮窗（视频继续在
+  /// 应用内全屏播放），与 Android 行为一致。
+  private var foregroundEnterObserver: NSObjectProtocol?
+
   /// 原生链路诊断：NSLog + 回传 Dart 侧 DiagnosticLogger。
   private func diagLog(_ message: String) {
     NSLog("[MD3Music] \(message)")
@@ -303,6 +307,20 @@ final class MvPipManager: NSObject,
     hostView = host
     displayLayer = layer
 
+    // PiP 窗口的进度条/时长显示读取层的 controlTimebase（Apple 官方
+    // sample-buffer PiP 配方）：源时钟取宿主时钟，时间对齐播放进度、
+    // 速率对齐播放速率。tick 里只在漂移超阈值时校正，不逐帧重置
+    //（逐帧跳变的时间基会干扰系统启动校验，曾触发 -1003）。
+    var timebase: CMTimebase?
+    CMTimebaseCreateWithSourceClock(
+      allocator: nil, sourceClock: CMClock.hostTimeClock,
+      timebaseOut: &timebase)
+    if let tb = timebase {
+      CMTimebaseSetTime(tb, time: player.currentTime())
+      CMTimebaseSetRate(tb, rate: Float64(player.rate))
+    }
+    layer.controlTimebase = timebase
+
     pipController = AVPictureInPictureController(
       contentSource: AVPictureInPictureController.ContentSource(
         sampleBufferDisplayLayer: layer, playbackDelegate: self))
@@ -318,6 +336,15 @@ final class MvPipManager: NSObject,
       ) { [weak self] _ in
         guard let self, let player = self.boundPlayer else { return }
         self.wasPlayingBeforeBackground = player.rate > 0
+        // 退后台自动画中画：sample-buffer 内容源没有系统托管的内联
+        // 呈现层，canStartPictureInPictureAutomaticallyFromInline 的
+        // 自动过渡不会触发；须在 willResignActive 宽限窗内显式启动，
+        // 视频随浮窗转到桌面（与 Android 行为对齐）。
+        if self.autoPipArmed, player.rate > 0,
+          self.pipController?.isPictureInPictureActive != true {
+          self.diagLog("mv pip: auto start on resign active")
+          self.startPip()
+        }
       }
     }
     if backgroundEnterObserver == nil {
@@ -325,8 +352,29 @@ final class MvPipManager: NSObject,
         forName: UIApplication.didEnterBackgroundNotification,
         object: nil, queue: .main
       ) { [weak self] _ in
-        self?.backgroundTransitionUntil = Date().addingTimeInterval(
+        guard let self else { return }
+        self.backgroundTransitionUntil = Date().addingTimeInterval(
           Self.backgroundTransitionGrace)
+        // 兜底：resign active 时 possible 尚未置位（帧泵刚建）则再试一次
+        if self.autoPipArmed, self.wasPlayingBeforeBackground,
+          self.pipController?.isPictureInPictureActive != true {
+          self.startPip()
+        }
+      }
+    }
+    if foregroundEnterObserver == nil {
+      foregroundEnterObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self else { return }
+        // 应用回到前台时 PiP 仍在运行：关闭浮窗还原应用内播放。
+        // （手动按钮路径不受影响——按钮启动时应用本来就处于 active，
+        // 不会触发 didBecomeActive。）
+        if self.pipController?.isPictureInPictureActive == true {
+          self.diagLog("mv pip: foreground → stop pip (restore in-app)")
+          self.pipController?.stopPictureInPicture()
+        }
       }
     }
     rateObserver?.invalidate()
@@ -377,6 +425,25 @@ final class MvPipManager: NSObject,
     displayLink = nil
   }
 
+  /// 后台帧泵后备：PiP 激活期间并行跑一个 Timer——退后台（音频后台模式）
+  /// 时 CADisplayLink 随屏幕刷新停摆，Timer 仍持续出帧（歌词/识曲悬浮窗
+  /// 同款方案）。前台两者并行，displayLink 无新帧时 copy 返回 nil，无害。
+  private var backgroundFrameTimer: Timer?
+
+  private func startBackgroundFrameTimer() {
+    stopBackgroundFrameTimer()
+    let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+      self?.displayLinkTick()
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    backgroundFrameTimer = timer
+  }
+
+  private func stopBackgroundFrameTimer() {
+    backgroundFrameTimer?.invalidate()
+    backgroundFrameTimer = nil
+  }
+
   @objc private func displayLinkTick() {
     guard let player = boundPlayer, let item = player.currentItem,
       let output = videoOutput, let layer = displayLayer
@@ -386,6 +453,18 @@ final class MvPipManager: NSObject,
     // 从 video output 精确拷贝。
     let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
     let itemTime = output.itemTime(forHostTime: hostTime.seconds)
+    // 同步时间基（进度条/时长显示依赖）：速率即时跟随；时间只在漂移
+    // 超 0.25s（seek/卡顿）时校正，平时随宿主时钟按播放速率自走。
+    if let tb = layer.controlTimebase {
+      let rate = Float64(player.rate)
+      if abs(CMTimebaseGetRate(tb) - rate) > 0.01 {
+        CMTimebaseSetRate(tb, rate: rate)
+      }
+      let tbTime = CMTimebaseGetTime(tb).seconds
+      if !tbTime.isFinite || abs(tbTime - itemTime.seconds) > 0.25 {
+        CMTimebaseSetTime(tb, time: itemTime)
+      }
+    }
     guard
       let pb = output.copyPixelBuffer(
         forItemTime: itemTime, itemTimeForDisplay: nil)
@@ -430,6 +509,7 @@ final class MvPipManager: NSObject,
     pipController?.delegate = nil
     pipController = nil
     stopDisplayLink()
+    stopBackgroundFrameTimer()
     if let item = boundPlayer?.currentItem, let output = videoOutput {
       item.remove(output)
     }
@@ -450,6 +530,10 @@ final class MvPipManager: NSObject,
       NotificationCenter.default.removeObserver(observer)
       backgroundEnterObserver = nil
     }
+    if let observer = foregroundEnterObserver {
+      NotificationCenter.default.removeObserver(observer)
+      foregroundEnterObserver = nil
+    }
   }
 
   // MARK: - AVPictureInPictureControllerDelegate
@@ -465,6 +549,7 @@ final class MvPipManager: NSObject,
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     startDisplayLink()
+    startBackgroundFrameTimer()
     // PiP 全速拉帧（绑定后待机时 30fps）
     displayLink?.preferredFramesPerSecond = 60
     backgroundTransitionUntil = Date().addingTimeInterval(
@@ -481,6 +566,7 @@ final class MvPipManager: NSObject,
     wasPlayingBeforeBackground = false
     backgroundTransitionUntil = nil
     stopDisplayLink()
+    stopBackgroundFrameTimer()
     notifyPipMode(false)
     diagLog("mv pip stopped")
   }
@@ -492,6 +578,7 @@ final class MvPipManager: NSObject,
     wasPlayingBeforeBackground = false
     backgroundTransitionUntil = nil
     stopDisplayLink()
+    stopBackgroundFrameTimer()
     notifyPipMode(false)
     diagLog("mv pip start failed: \(error.localizedDescription)")
   }
