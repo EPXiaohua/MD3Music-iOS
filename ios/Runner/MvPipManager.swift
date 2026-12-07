@@ -185,9 +185,13 @@ final class MvPipManager: NSObject,
   private func setVideoActive(_ active: Bool) {
     autoPipArmed = active
     guard active else {
-      if pipController?.isPictureInPictureActive != true {
-        pipController?.canStartPictureInPictureAutomaticallyFromInline = false
-      }
+      // 无条件关掉自动过渡标志：PiP 激活期间也不能豁免——旧 MV 页销毁时
+      // 播放器随之释放，残留 armed 标志会让系统弹出冻结的「直播样式」浮窗
+      //（标志只影响下次退后台的自动过渡，不影响正在进行的会话）
+      pipController?.canStartPictureInPictureAutomaticallyFromInline = false
+      diagLog(
+        "mv pip: setVideoActive(false) playerAlive=\(boundPlayer?.currentItem != nil)"
+      )
       return
     }
     if prepareIfNeeded() {
@@ -765,6 +769,9 @@ final class MvPipManager: NSObject,
     userPauseRequested = false
     stopDisplayLink()
     stopBackgroundFrameTimer()
+    // 会话结束按当前条件重算自动过渡标志：播放器健在且开关仍开则重新
+    // armed（还原 MV 页后上划仍能自动 PiP）；播放器已释放则保持关闭
+    updateAutoEnterFlag()
     notifyPipMode(false)
     diagLog("mv pip stopped")
   }
