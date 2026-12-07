@@ -198,11 +198,12 @@ final class MvPipManager: NSObject,
     }
   }
 
-  /// 自动过渡标志仅在层已有帧时启用（参考实现同款：无帧时系统既可能
-  /// -1003 拒绝，也可能显示黑窗）。
+  /// 自动过渡标志仅在层已有帧且播放器健在时启用（参考实现同款：无帧时
+  /// 系统既可能 -1003 拒绝，也可能显示黑窗；播放器已释放的旧绑定会让
+  /// 系统弹出冻结的「直播样式」浮窗）。
   private func updateAutoEnterFlag() {
     pipController?.canStartPictureInPictureAutomaticallyFromInline =
-      autoPipArmed && hasFrame
+      autoPipArmed && hasFrame && boundPlayer?.currentItem != nil
   }
 
   private func startPip(backgroundOnStart: Bool = false) {
@@ -373,8 +374,8 @@ final class MvPipManager: NSObject,
       return false
     }
     suspendOtherPips()
-    if pipController != nil, boundPlayer != nil, videoOutput != nil,
-      displayLayer != nil {
+    if pipController != nil, boundPlayer?.currentItem != nil,
+      videoOutput != nil, displayLayer != nil {
       return true
     }
     guard let player = resolveActiveVideoPlayer(),
@@ -470,7 +471,14 @@ final class MvPipManager: NSObject,
         forName: UIApplication.willResignActiveNotification,
         object: nil, queue: .main
       ) { [weak self] _ in
-        guard let self, let player = self.boundPlayer else { return }
+        guard let self else { return }
+        guard let player = self.boundPlayer, player.currentItem != nil else {
+          // 播放器已释放（旧 MV 页销毁）：关掉自动过渡标志，
+          // 防止系统弹出陈旧的「直播样式」浮窗
+          self.pipController?.canStartPictureInPictureAutomaticallyFromInline =
+            false
+          return
+        }
         self.wasPlayingBeforeBackground = player.rate > 0
         self.reactivateAudioSession("resign active")
         // 退后台自动画中画：sample-buffer 内容源没有系统托管的内联
@@ -516,6 +524,10 @@ final class MvPipManager: NSObject,
         if self.pipController?.isPictureInPictureActive == true {
           self.diagLog("mv pip: foreground → stop pip (restore in-app)")
           self.pipController?.stopPictureInPicture()
+        }
+        // 回前台后若绑定播放器已释放（旧 MV 页销毁），拆除整套陈旧基础设施
+        if self.boundPlayer?.currentItem == nil {
+          self.teardown()
         }
       }
     }
@@ -721,6 +733,12 @@ final class MvPipManager: NSObject,
     displayLink?.preferredFramesPerSecond = 60
     backgroundTransitionUntil = Date().addingTimeInterval(
       Self.backgroundTransitionGrace)
+    // 自动过渡路径不经过 startPip（失活瞬间的显式启动常被系统拒绝，随后
+    // 由自动过渡完成启动），恢复标记在此兜底置位：willStart 时在播或
+    // 退前在播才恢复；用户暂停的 PiP 不受影响。
+    resumeAfterTransition =
+      resumeAfterTransition || (boundPlayer?.rate ?? 0 > 0)
+      || wasPlayingBeforeBackground
     diagLog(
       "mv pip will start (active=\(pictureInPictureController.isPictureInPictureActive), rate=\(boundPlayer?.rate ?? -1))"
     )
