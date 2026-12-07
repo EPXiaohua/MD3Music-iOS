@@ -69,6 +69,12 @@ final class MvPipManager: NSObject,
   private static let backgroundTransitionGrace: TimeInterval = 4.0
   private var backgroundEnterObserver: NSObjectProtocol?
 
+  /// 过渡窗内是否需要自动恢复播放：startPip 时快照（请求时在播，或
+  /// 退前在播）。手动与自动路径都需要恢复，与自动画中画开关无关。
+  private var resumeAfterTransition = false
+  /// 浮窗播放控制里的用户暂停：过渡窗内不得恢复它。
+  private var userPauseRequested = false
+
   /// 场景激活观察：真实退过后台再回前台时关闭浮窗还原应用内播放。
   private var foregroundEnterObserver: NSObjectProtocol?
 
@@ -206,6 +212,10 @@ final class MvPipManager: NSObject,
     }
     guard !pip.isPictureInPictureActive else { return }
     self.backgroundOnStart = backgroundOnStart
+    // 快照：PiP 请求时在播（或退前在播）才在过渡窗内自动恢复——
+    // 用户主动暂停后进入 PiP 的场景保持暂停。
+    self.resumeAfterTransition =
+      (boundPlayer?.rate ?? 0 > 0) || wasPlayingBeforeBackground
     backgroundTransitionUntil = Date().addingTimeInterval(
       Self.backgroundTransitionGrace)
     startDisplayLink()
@@ -263,6 +273,22 @@ final class MvPipManager: NSObject,
   private func primeFirstFrame() {
     if lastEnqueuePTS == nil {
       displayLinkTick()
+    }
+  }
+
+  /// 退后台瞬间防御性激活音频会话：会话不活跃时系统会在后台暂停视频
+  /// 播放（音乐播放器暂停时可能把共享会话去激活）。失败仅记日志。
+  private func reactivateAudioSession(_ stage: String) {
+    do {
+      let session = AVAudioSession.sharedInstance()
+      if session.category != .playback {
+        try session.setCategory(.playback, mode: .moviePlayback)
+      }
+      try session.setActive(true)
+    } catch {
+      diagLog(
+        "mv pip: session re-activate (\(stage)) failed: \(error.localizedDescription)"
+      )
     }
   }
 
@@ -446,6 +472,7 @@ final class MvPipManager: NSObject,
       ) { [weak self] _ in
         guard let self, let player = self.boundPlayer else { return }
         self.wasPlayingBeforeBackground = player.rate > 0
+        self.reactivateAudioSession("resign active")
         // 退后台自动画中画：sample-buffer 内容源没有系统托管的内联
         // 呈现层，canStartPictureInPictureAutomaticallyFromInline 的
         // 自动过渡不会触发；须在 willResignActive 宽限窗内显式启动，
@@ -465,6 +492,7 @@ final class MvPipManager: NSObject,
         guard let self else { return }
         self.backgroundTransitionUntil = Date().addingTimeInterval(
           Self.backgroundTransitionGrace)
+        self.reactivateAudioSession("did enter background")
         // 真实退后台才记标记（通知在 PiP 停止时也可能发出）
         if UIApplication.shared.applicationState == .background {
           self.enteredBackground = true
@@ -495,18 +523,22 @@ final class MvPipManager: NSObject,
     rateObserver = player.observe(\.rate, options: [.new]) { [weak self] p, _ in
       DispatchQueue.main.async {
         guard let self else { return }
-        if self.autoPipArmed {
-          self.diagLog(
-            "mv pip rate=\(p.rate) (pipActive=\(self.pipController?.isPictureInPictureActive == true))"
-          )
-        }
         let pipActive = self.pipController?.isPictureInPictureActive == true
+        if self.autoPipArmed || pipActive || self.pendingStart {
+          self.diagLog("mv pip rate=\(p.rate) (pipActive=\(pipActive))")
+        }
         let inTransitionWindow = self.backgroundTransitionUntil.map {
           Date() < $0
         } ?? false
-        guard self.autoPipArmed,
+        // 过渡窗内的暂停一律视为系统/插件行为并恢复（PiP 激活或启动在途）；
+        // 浮窗里的用户主动暂停由 userPauseRequested 排除。不再依赖
+        // autoPipArmed：暂停会经 Dart 同步把开关标记清掉，门控在它上面
+        // 恢复永远不会执行（diag18 实锤）。
+        guard self.resumeAfterTransition,
+          pipActive || self.pendingStart,
           inTransitionWindow,
-          p.rate == 0
+          p.rate == 0,
+          !self.userPauseRequested
         else { return }
         self.diagLog(
           "mv pip: system pause during transition → resume (pipActive=\(pipActive))"
@@ -711,6 +743,8 @@ final class MvPipManager: NSObject,
   ) {
     wasPlayingBeforeBackground = false
     backgroundTransitionUntil = nil
+    resumeAfterTransition = false
+    userPauseRequested = false
     stopDisplayLink()
     stopBackgroundFrameTimer()
     notifyPipMode(false)
@@ -725,6 +759,7 @@ final class MvPipManager: NSObject,
     backgroundTransitionUntil = nil
     pendingStart = false
     backgroundOnStart = false
+    resumeAfterTransition = false
     stopDisplayLink()
     stopBackgroundFrameTimer()
     notifyPipMode(false)
@@ -747,6 +782,8 @@ final class MvPipManager: NSObject,
     _ pictureInPictureController: AVPictureInPictureController,
     setPlaying playing: Bool
   ) {
+    // 浮窗播放控制的用户意图：暂停在过渡窗内也不得被自动恢复覆盖
+    userPauseRequested = !playing
     if playing { boundPlayer?.play() } else { boundPlayer?.pause() }
     pictureInPictureController.invalidatePlaybackState()
   }
