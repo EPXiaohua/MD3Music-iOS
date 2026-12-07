@@ -480,7 +480,7 @@ final class MvPipManager: NSObject,
     // 用 enteredBackground 标记防止前台短暂失活——如系统弹窗——误关）。
     if foregroundEnterObserver == nil {
       foregroundEnterObserver = NotificationCenter.default.addObserver(
-        forName: UIApplication.didActivateNotification,
+        forName: UIScene.didActivateNotification,
         object: nil, queue: .main
       ) { [weak self] _ in
         guard let self, self.enteredBackground else { return }
