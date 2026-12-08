@@ -1094,6 +1094,15 @@ class AudioService {
     if (player.processingState == ProcessingState.buffering) {
       return;
     }
+    // iOS：禁用倍速追赶。diag22/diag23 双诊断实锤 AVPlayer 对 rate>1.0 不
+    // 生效（speed 上报 1.25、实际推进率恒 ~1.0），追赶永远不收敛 → 切速
+    // 每秒高频振荡（1.19↔1.25），这个高频 rate 变更正是可闻的「一卡一卡」。
+    // UA 修复后残差稳定在 150~300ms，对纯伴奏（人声已消）不可闻，保持原速
+    // 静置即可；真正的错位（>1500ms）交给 seek 路径。
+    if (Platform.isIOS) {
+      _applyAccompanySpeed(player, _accompanyBaseSpeed);
+      return;
+    }
     final abs = driftMs.abs();
     if (abs <= _kAccompanySpeedDeadbandMs) {
       _applyAccompanySpeed(player, _accompanyBaseSpeed);
