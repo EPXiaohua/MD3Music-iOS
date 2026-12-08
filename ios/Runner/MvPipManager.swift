@@ -175,6 +175,13 @@ final class MvPipManager: NSObject,
       let args = call.arguments as? [String: Any]
       setVideoActive((args?["active"] as? Bool) ?? false)
       result(nil)
+    case "videoDisposed":
+      // MV 页销毁：立即拆除整套 PiP 会话。系统在「PiP 停止-还原后再次退
+      // 后台」时会无视自动过渡标志恢复 PiP，仅靠退后台时 teardown 会与
+      // 系统恢复赛跑（用户看到残影闪烁）——播放器死亡即刻拆除则无可恢复
+      teardown()
+      diagLog("mv pip: video disposed → teardown")
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -482,6 +489,7 @@ final class MvPipManager: NSObject,
           //（iOS 记住用户意图），残留的旧内容源会弹出冻结的「直播样式」
           // 浮窗；没有控制器就没有可恢复的源
           self.teardown()
+          self.diagLog("mv pip: resign active → player dead, teardown")
           return
         }
         self.wasPlayingBeforeBackground = player.rate > 0

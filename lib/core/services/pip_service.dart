@@ -62,4 +62,15 @@ class PipService {
       });
     } catch (_) {}
   }
+
+  /// MV 页销毁：通知原生端立即拆除整套画中画会话（iOS）。
+  ///
+  /// 仅 setVideoActive(false) 不够：PiP 停止-还原后再次退后台，系统会无视
+  /// 自动过渡标志恢复 PiP（iOS 记住用户意图），旧内容源会闪现残影浮窗。
+  /// 播放器随页面销毁即拆除，系统就没有可恢复的源。Android 端忽略此调用。
+  Future<void> disposeVideo() async {
+    try {
+      await _channel.invokeMethod('videoDisposed');
+    } catch (_) {}
+  }
 }

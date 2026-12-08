@@ -255,6 +255,9 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     // 移除画中画模式监听并取消「按 Home 自动进入画中画」标记
     PipService.instance.isPipMode.removeListener(_onPipModeChanged);
     PipService.instance.setVideoActive(false);
+    // iOS：播放器随即销毁，立即拆除整套原生 PiP 会话——系统在「PiP 停止-
+    // 还原后再次退后台」时会无视自动过渡标志恢复 PiP，旧内容源闪现残影
+    PipService.instance.disposeVideo();
     WakelockService.instance.setVideoPlaying(false);
     // 全屏状态下直接退出页面：必须清沉浸标志、恢复旋转与系统栏，否则会残留
     if (_isFullscreen.value) {

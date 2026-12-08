@@ -1265,14 +1265,19 @@ class AudioService {
       final loadStart = DateTime.now();
       await player.setUrl(
         url,
-        headers: const {},
+        // iOS 与主播放器同口径覆盖 UA：伴唱走原始 CDN 链接（空 headers 不经
+        // 代理透传），AVPlayer 的 AppleCoreMedia UA 会被 CDN 限流——实测伴唱
+        // 轨每秒 stall 100~200ms（diag22 AccompanySync 实际推进率 0.88~1.05，
+        // 与上报的 1.25 倍速矛盾）正是「一卡一卡」的来源；主播放器没这问题
+        // 因为 setUrl 统一覆盖了 UA（见 AudioService.setUrl）。
+        headers: Platform.isIOS ? const {'User-Agent': 'MD3Music'} : const {},
         // 定位交给平台层 prepare 阶段一次性生效，避免 seek 竞态（同 setUrl）。
         initialPosition: initialPos,
       );
-      // ignore: avoid_print
-      print('[AccompanySync] load=${DateTime.now().difference(loadStart).inMilliseconds}ms '
-          'target=${initialPos.inMilliseconds} '
-          'mainNow=${_activePlayer.position.inMilliseconds}');
+      DiagnosticLogger.instance.i(
+        '[AccompanySync] load=${DateTime.now().difference(loadStart).inMilliseconds}ms '
+        'target=${initialPos.inMilliseconds} '
+        'mainNow=${_activePlayer.position.inMilliseconds}');
       _accompanyMix = mix;
       await _applyVolumes();
       // 只有原曲正在播放时才让伴奏轨起播：暂停态下点击开启伴唱，伴奏必须
