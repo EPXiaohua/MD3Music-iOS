@@ -990,20 +990,22 @@ class AudioService {
   /// 触发一次「跳转对齐」的最小偏差。
   ///
   /// 不能按 50ms 持续追：每次 seek 本身要停顿 300~400ms，追 50ms 会变成
-  /// 「跳→落后→再跳」的无限切进度。阈值必须明显高于 seek 停顿，这里取
-  /// 800ms：阈值以下的残差交给倍速追赶（无停顿），更大的偏差（拖进度条、
-  /// 长时间卡顿/暂停恢复）才值得付一次 seek 的代价。
-  static const int _kAccompanyJumpThresholdMs = 800;
+  /// 「跳→落后→再跳」的无限切进度。阈值必须明显高于 seek 停顿，Android
+  /// 实测取 800ms；iOS AVPlayer 的 seek 停顿更长且前向缓冲小、更易 stall，
+  /// 阈值放大到 1500ms 尽量避免可听见的跳转（残差交给倍速追赶）。
+  static final int _kAccompanyJumpThresholdMs = Platform.isIOS ? 1500 : 800;
 
   /// 向前跳转的提前量（伴奏落后时）。
   ///
   /// seek 会让伴唱轨停顿约 350~400ms（MediaCodec flush + 重新预滚）；真机日志
-  /// 实测「跳转前 drift=1504、跳转后 drift=90」，说明停顿约 390ms。取 400ms，
-  /// 跳完的残差接近 0，剩下的交给倍速追赶抹平。
-  static const int _kAccompanyJumpLeadMs = 400;
+  /// 实测「跳转前 drift=1504、跳转后 drift=90」，说明停顿约 390ms。Android 取
+  /// 400ms，跳完的残差接近 0；iOS AVPlayer seek 停顿更长，取 500ms。
+  static final int _kAccompanyJumpLeadMs = Platform.isIOS ? 500 : 400;
 
-  /// 两次跳转的最小间隔，避免 seek 后位置尚未刷新时连续再跳。
-  static const Duration _kAccompanySeekCooldown = Duration(seconds: 2);
+  /// 两次跳转的最小间隔，避免 seek 后位置尚未刷新时连续再跳。iOS seek 代价
+  /// 更高，冷却加倍。
+  static final Duration _kAccompanySeekCooldown =
+      Platform.isIOS ? const Duration(seconds: 4) : const Duration(seconds: 2);
 
   /// 倍速追赶的死区（毫秒）：残差小于该值视为已对齐，立刻恢复原速。
   ///
@@ -1022,7 +1024,9 @@ class AudioService {
   ///
   /// just_audio 在 Android 侧用 Sonic 做时间拉伸（音高不变），但仍取 12% 上限：
   /// 过大的比率会让伴奏音色发闷；12% 已能把 800ms 内的残差在数秒内抹平。
-  static const double _kAccompanyCatchUpMaxRatio = 0.12;
+  /// iOS AVPlayer 前向缓冲小、更易 stall，残差更容易堆积，放宽到 25% 减少落到
+  /// seek 路径的次数（rate 变更本身无停顿）。
+  static final double _kAccompanyCatchUpMaxRatio = Platform.isIOS ? 0.25 : 0.12;
 
   /// 倍速追赶的最小比例：越过死区后至少加速/减速这么多，避免边缘抖动。
   static const double _kAccompanyCatchUpMinRatio = 0.01;
@@ -1034,11 +1038,14 @@ class AudioService {
     if (last != null && now.difference(last) < const Duration(seconds: 1)) return;
     _lastAccompanySyncLogAt = now;
     final drift = main.position.inMilliseconds - accompanyPos.inMilliseconds;
-    // ignore: avoid_print
-    print('[AccompanySync] main=${main.position.inMilliseconds} '
+    final message = '[AccompanySync] main=${main.position.inMilliseconds} '
         'acc=${accompanyPos.inMilliseconds} drift=$drift '
         'speed(main=${main.speed},acc=${player.speed}) '
-        'ready=${player.processingState} pwr=${player.playing}');
+        'ready=${player.processingState} pwr=${player.playing}';
+    // 走诊断日志通道（诊断 zip 可见）；print 保留给开发期控制台
+    DiagnosticLogger.instance.i(message);
+    // ignore: avoid_print
+    print(message);
   }
 
   /// 每 5 秒最多打印一次各路 AudioTrack 排队深度（诊断）。
@@ -1081,6 +1088,12 @@ class AudioService {
   /// 相比 seek：不打断解码、不产生 300~400ms 的停顿，因此可以反复微调；
   /// 相比固定小比例（旧版 ±6%）：残差越大追得越快，收敛时间更短。
   void _applyAccompanyCatchUp(AudioPlayer player, int driftMs) {
+    // 伴唱轨 buffering 时不再加速：缓冲已经跟不上，加速只会加剧 stall
+    //（iOS AVPlayer 前向缓冲小，「一卡一卡」正是加速→stall→更落后的恶性
+    // 循环），等缓冲恢复后位置事件会自动带来新的校正。
+    if (player.processingState == ProcessingState.buffering) {
+      return;
+    }
     final abs = driftMs.abs();
     if (abs <= _kAccompanySpeedDeadbandMs) {
       _applyAccompanySpeed(player, _accompanyBaseSpeed);
@@ -1104,7 +1117,7 @@ class AudioService {
   /// 400ms 提前量，再用主曲时长裁剪更容易把目标顶到伴奏范围之外。
   Duration _accompanyJumpTarget(Duration target, int driftMs) {
     var t = driftMs > 0
-        ? target + const Duration(milliseconds: _kAccompanyJumpLeadMs)
+        ? target + Duration(milliseconds: _kAccompanyJumpLeadMs)
         : target;
     if (t < Duration.zero) t = Duration.zero;
     final dur = _accompanyPlayer?.duration;
@@ -1163,9 +1176,9 @@ class AudioService {
     final driftMs = (target - accPos).inMilliseconds;
     if (_jumpAccompanyIfNeeded(player, driftMs)) {
       final jump = _accompanyJumpTarget(target, driftMs);
-      // ignore: avoid_print
-      print('[AccompanySync] initial jump → target=${jump.inMilliseconds} '
-          'acc=${accPos.inMilliseconds} drift=$driftMs');
+      DiagnosticLogger.instance.i(
+        '[AccompanySync] initial jump target=${jump.inMilliseconds} '
+        'acc=${accPos.inMilliseconds} drift=$driftMs');
       // ignore: discarded_futures
       player.seek(jump).catchError((Object _) {});
       return;
@@ -1210,9 +1223,9 @@ class AudioService {
     final driftMs = (target - accompanyPos).inMilliseconds;
     if (_jumpAccompanyIfNeeded(player, driftMs)) {
       final jump = _accompanyJumpTarget(target, driftMs);
-      // ignore: avoid_print
-      print('[AccompanySync] jump → target=${jump.inMilliseconds} '
-          'acc=${accompanyPos.inMilliseconds} drift=$driftMs');
+      DiagnosticLogger.instance.i(
+        '[AccompanySync] jump target=${jump.inMilliseconds} '
+        'acc=${accompanyPos.inMilliseconds} drift=$driftMs');
       // ignore: discarded_futures
       player.seek(jump).catchError((Object _) {});
       return;
