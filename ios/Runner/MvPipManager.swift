@@ -477,10 +477,11 @@ final class MvPipManager: NSObject,
       ) { [weak self] _ in
         guard let self else { return }
         guard let player = self.boundPlayer, player.currentItem != nil else {
-          // 播放器已释放（旧 MV 页销毁）：关掉自动过渡标志，
-          // 防止系统弹出陈旧的「直播样式」浮窗
-          self.pipController?.canStartPictureInPictureAutomaticallyFromInline =
-            false
+          // 播放器已释放（旧 MV 页销毁）：整体拆除会话。仅关自动过渡标志
+          // 不够——PiP 停止-还原后系统再次退后台会无视标志自动恢复 PiP
+          //（iOS 记住用户意图），残留的旧内容源会弹出冻结的「直播样式」
+          // 浮窗；没有控制器就没有可恢复的源
+          self.teardown()
           return
         }
         self.wasPlayingBeforeBackground = player.rate > 0
