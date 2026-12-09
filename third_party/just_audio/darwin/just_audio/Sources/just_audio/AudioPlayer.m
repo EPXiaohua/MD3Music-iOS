@@ -1173,7 +1173,22 @@ static NSString *SourceCodecShortName(UInt32 formatId) {
     // 「播放器在播、频谱动但扬声器无声」）。AVPlayer play 幂等。
     // 显式激活会话：AVPlayer 的隐式激活不保证覆盖所有停用场景
     // （中断结束/识别等组件停用会话后），失效时同样表现为无声。
-    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    // 激活失败（后台切换瞬间 iOS 可静默拒激活、被其他 app 抢占等）此前
+    // 被吞掉，解码管线活着但输出死——这里落日志并带上输出路由供诊断。
+    NSError *activationError = nil;
+    BOOL activated = [[AVAudioSession sharedInstance] setActive:YES error:&activationError];
+    if (!activated || activationError != nil) {
+        AVAudioSessionRouteDescription *route = [[AVAudioSession sharedInstance] currentRoute];
+        NSMutableString *routeDesc = [NSMutableString string];
+        for (AVAudioSessionPortDescription *output in route.outputs) {
+            [routeDesc appendFormat:@"%@(%@) ", output.portType, output.portName];
+        }
+        NSLog(@"[MD3Music] audio session activate FAILED: %@ (%ld), route: %@",
+              activationError.localizedDescription, (long)activationError.code,
+              routeDesc);
+    } else {
+        NSLog(@"[MD3Music] audio session activate ok");
+    }
     [_player play];
     _player.rate = _speed;
     [self updatePosition];

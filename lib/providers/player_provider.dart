@@ -8481,9 +8481,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         // just_audio fork 只在 load 路径用 play() 重激活会话（覆盖切歌），
         // 「不切歌持续播」的场景没人管；这里回前台若在播就补一次幂等
         // play()（native play 负责重新激活会话并恢复倍速）。
+        // 后台切换瞬间 iOS 可能静默拒激活（错误此前被吞、21:54:35 实锤
+        // 锁屏切歌回到前台仍无声），回前台 1.5s 后再补第二次幂等重试。
         final service = _audioService;
         if (service != null && service.playing) {
+          _logPlaybackEvent('resume.reactivate', request: null, song: null);
           unawaited(service.playCommand());
+          Future<void>.delayed(const Duration(milliseconds: 1500), () async {
+            if (_isDisposed || !service.playing) return;
+            _logPlaybackEvent('resume.reactivate_retry',
+                request: null, song: null);
+            await service.playCommand();
+          });
         }
         _armSuspendDeathWatch();
       }
