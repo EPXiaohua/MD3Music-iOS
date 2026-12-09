@@ -455,7 +455,7 @@ struct MD3MusicWidgetView: View {
 
   /// 遮罩：封面主导色自上而下加深（顶 20% 透出封面 → 底 88% 保证文字/
   /// 按钮可读，对齐 Android scrim 渐变 alpha 0x33 → 0xE0）。
-  private func scrimGradient(_ palette: CoverPalette) -> some View {
+  private func scrimGradient(_ palette: CoverPalette) -> LinearGradient {
     LinearGradient(
       stops: [
         .init(color: Color(palette.scrimBase).opacity(0.20), location: 0),
@@ -604,8 +604,8 @@ struct MD3MusicWidgetView: View {
         if let image = fm.cover {
           Image(uiImage: image)
             .resizable()
-            .scaledToFill()
             .accentedFullColor()
+            .scaledToFill()
         } else {
           Rectangle().fill(fm.surfaceHighest)
           Image(systemName: "music.note")
@@ -653,8 +653,8 @@ struct MD3MusicWidgetView: View {
         if let image = fm.nextCovers[i] {
           Image(uiImage: image)
             .resizable()
-            .scaledToFill()
             .accentedFullColor()
+            .scaledToFill()
         } else {
           Rectangle().fill(fm.surfaceHighest)
           Image(systemName: "music.note")
@@ -781,10 +781,10 @@ private struct AccentedCoverContainer<Content: View>: View {
         GeometryReader { geo in
           Image(uiImage: image)
             .resizable()
+            .accentedFullColor()
             .scaledToFill()
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
-            .accentedFullColor()
         }
         scrim
         content()
