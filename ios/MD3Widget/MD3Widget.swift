@@ -84,6 +84,12 @@ struct WidgetState {
     return Date().timeIntervalSince(updatedAt) < 120
   }
 
+  /// 心跳滞留：音频会话已死（主 app 被杀/播放终止）但 isPlaying 滞留 true
+  /// 且无心跳续期——视图据此把歌名/歌手整块翻成「MD3Music / 未在播放」。
+  var isStaleHeartbeat: Bool {
+    isPlaying && Date().timeIntervalSince(updatedAt) >= 120
+  }
+
   /// 封面取色（对齐 Android CoverPlayerWidgetProvider 的 Palette 流程）：
   /// 缩到 24x24 统计——accent 取「有颜色」像素里最高频色相桶的平均
   /// 色相/饱和度/亮度（对应 vibrantSwatch），scrimBase 取全像素平均色
@@ -392,6 +398,9 @@ struct MusicProvider: TimelineProvider {
 
 struct MD3MusicWidgetView: View {
   @Environment(\.widgetFamily) var family
+  /// 渲染模式：正常（fullColor）/ 着色或透明（accented，iOS 18+ 着色样式、
+  /// iOS 26 透明样式都走 accented——背景被玻璃材质替换、内容被强制染色）
+  @Environment(\.widgetRenderingMode) private var renderingMode
   var entry: MusicEntry
 
   var body: some View {
@@ -460,28 +469,49 @@ struct MD3MusicWidgetView: View {
 
   /// 小号（Android 2x2 封面播放器）：中部歌名/歌手，底部三键。文字色
   /// 随遮罩明暗切换（不再加阴影，可读性由遮罩保证）。
+  ///
+  /// accented（透明/着色）模式：containerBackground 会被系统替换成玻璃
+  /// 材质，封面作为背景随之消失——此模式把封面挪进内容层原色渲染
+  /// （.fullColor 防 iOS 26 强制染色），并叠加同一遮罩保证文字可读。
   private func coverPlayerLayout(_ s: WidgetState) -> some View {
     let palette = coverPalette
-    return VStack(spacing: 0) {
-      Spacer(minLength: 0)
-      VStack(spacing: 3) {
-        Text(s.title.isEmpty ? "MD3Music" : s.title)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundColor(palette.textColor)
-          .lineLimit(1)
-          .truncationMode(.tail)
-        Text(s.artist.isEmpty ? "未在播放" : s.artist)
-          .font(.system(size: 10))
-          .foregroundColor(palette.subTextColor)
-          .lineLimit(1)
-          .truncationMode(.tail)
+    let accented = renderingMode != .fullColor
+    let stale = s.isStaleHeartbeat
+    return ZStack {
+      if accented, let image = s.coverImage {
+        GeometryReader { geo in
+          Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .accentedFullColor()
+        }
       }
-      .padding(.horizontal, 12)
-      Spacer(minLength: 0)
-      transportRow(s, palette: palette)
-        .padding(.bottom, 14)
+      if accented {
+        scrimGradient(palette)
+      }
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+        VStack(spacing: 3) {
+          Text(stale || s.title.isEmpty ? "MD3Music" : s.title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(palette.textColor)
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Text(stale ? "未在播放" : (s.artist.isEmpty ? "未在播放" : s.artist))
+            .font(.system(size: 10))
+            .foregroundColor(palette.subTextColor)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+        .padding(.horizontal, 12)
+        Spacer(minLength: 0)
+        transportRow(s, palette: palette)
+          .padding(.bottom, 14)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   // MARK: 中号：私人FM电台卡（1:1 对齐 Android widget_personal_fm）
@@ -586,6 +616,7 @@ struct MD3MusicWidgetView: View {
           Image(uiImage: image)
             .resizable()
             .scaledToFill()
+            .accentedFullColor()
         } else {
           Rectangle().fill(fm.surfaceHighest)
           Image(systemName: "music.note")
@@ -622,6 +653,7 @@ struct MD3MusicWidgetView: View {
         .foregroundColor(fm.onPrimary)
       }
       .frame(width: size, height: size)
+      .accentedFullColor()
     }
   }
 
@@ -634,6 +666,7 @@ struct MD3MusicWidgetView: View {
           Image(uiImage: image)
             .resizable()
             .scaledToFill()
+            .accentedFullColor()
         } else {
           Rectangle().fill(fm.surfaceHighest)
           Image(systemName: "music.note")
@@ -711,6 +744,7 @@ struct MD3MusicWidgetView: View {
           .foregroundColor(Color(palette.onAccent))
           .frame(width: 40, height: 40)
           .background(Circle().fill(Color(palette.accent)))
+          .accentedFullColor()
       }
       transportButton(action: "next") {
         Image(systemName: "forward.end.fill")
@@ -739,6 +773,21 @@ struct MD3MusicWidgetView: View {
       }
     } else {
       Link(destination: url) { content() }
+    }
+  }
+}
+
+/// 着色/透明（accented）渲染模式保留原色：iOS 18+ 着色样式、iOS 26 透明
+/// 样式下系统默认把不透明内容（封面图、彩色圆底按钮）强制染成单色白——
+/// 截图里「封面变白块、按钮丢失」的直接原因。按视图标记 .fullColor 保留
+/// 原始颜色（Apple WWDC25 官方推荐做法）。
+extension View {
+  @ViewBuilder
+  func accentedFullColor() -> some View {
+    if #available(iOSApplicationExtension 18.0, *) {
+      self.widgetAccentedRenderingMode(.fullColor)
+    } else {
+      self
     }
   }
 }
