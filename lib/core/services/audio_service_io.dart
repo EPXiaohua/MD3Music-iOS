@@ -1287,6 +1287,18 @@ class AudioService {
         '[AccompanySync] load=${DateTime.now().difference(loadStart).inMilliseconds}ms '
         'target=${initialPos.inMilliseconds} '
         'mainNow=${_activePlayer.position.inMilliseconds}');
+      // 装载后校验初始定位：慢装载（实测 >500ms）时 iOS 偶发忽略
+      // initialPosition（diag24 实锤 load=548ms 的会话伴奏从 ~0s 开始出声，
+      // 用户听到一小段开头，1-3s 后才被漂移校正拉回；快装载无此问题）。
+      // 定位失守则立即补一次 seek——此时已是 ready 态，seek 必然生效；
+      // 只在错位时执行，不会与 ready 后的对齐形成 seek 风暴。
+      final loadedPos = player.position;
+      if ((loadedPos - initialPos).abs() > const Duration(milliseconds: 500)) {
+        DiagnosticLogger.instance.i(
+          '[AccompanySync] initial position missed '
+          '(loaded=${loadedPos.inMilliseconds}, want=${initialPos.inMilliseconds}) → reseek');
+        await player.seek(initialPos);
+      }
       _accompanyMix = mix;
       await _applyVolumes();
       // 只有原曲正在播放时才让伴奏轨起播：暂停态下点击开启伴唱，伴奏必须

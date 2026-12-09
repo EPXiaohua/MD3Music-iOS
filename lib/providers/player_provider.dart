@@ -5285,7 +5285,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     // 同一首歌的音质切换 id 不变，伴唱继续有效（伴奏音质独立，不受影响）。
     final accompanySongId = _accompanySongId;
     if (accompanySongId != null && song?.id != accompanySongId) {
-      await _exitAccompanySilently();
+      // 不阻塞主曲装载：停伴唱（停旧播放器/关分离）与新歌 setUrl 无资源竞争，
+      // 同步等待只会让频谱门控（playing=false 期间全 0）多冻住几十~几百毫秒，
+      // 用户感知为「开伴唱后切歌，频谱延迟一下才响应」。
+      unawaited(_exitAccompanySilently());
     }
     // 记录本次加载新源时间，防护 Windows 误报 completed 导致的自动切歌
     _lastUrlLoadStarted = DateTime.now();
