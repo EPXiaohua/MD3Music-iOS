@@ -159,6 +159,7 @@ let eqTapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrames, _, 
             }
         }
     }
+    state.framesProcessed += Int64(frames)
 
     // 有增益变更/采样率变化时重算目标系数并启动逐样本逼近
     state.syncCoeffsIfNeeded()
@@ -237,6 +238,9 @@ final class EqTapState {
     /// 当前参与滤波的频段索引（目标增益非零或过渡未完成的段），
     /// 空数组 = 全直通（tap 仅承担频谱采样职责）
     var activeBands: [Int] = []
+
+    /// tap 实际处理过的帧数（晚挂 audioMix 的生效验证用）
+    var framesProcessed: Int64 = 0
 
     /// 由音频线程调用：均衡器参数脏了就让各段系数向目标值做逐样本
     /// 逼近（更新极少，开销可忽略）。不复位滤波器状态 —— 直接换系数
@@ -686,5 +690,22 @@ final class EqTapState {
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
         item.audioMix = mix
+
+        // 晚挂验证：attach 走异步 loadTracks，若 item 已开播才挂上（切歌时
+        // 网络慢、伴唱并发抢带宽都会拖长 loadTracks），AVFoundation 可能忽略
+        // 晚到的 audioMix——表现为频谱柱体静默几秒（diag 实锤：伴唱开启时
+        // 概率性延迟数秒、有时无延迟，与 loadTracks 完成时机强相关）。1.5s
+        // 后验证一次：tap 零帧且 item 仍在播就重建 tap 重挂一次（每 item
+        // 最多一次，防循环）。
+        if item.currentTime().seconds > 0.5 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak item] in
+                guard let item = item,
+                      item.audioMix === mix,
+                      state.framesProcessed == 0,
+                      item.currentTime().seconds > 0.5 else { return }
+                item.audioMix = nil
+                self.installTap(item: item, track: track)
+            }
+        }
     }
 }
