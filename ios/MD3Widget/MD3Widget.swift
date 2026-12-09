@@ -398,9 +398,6 @@ struct MusicProvider: TimelineProvider {
 
 struct MD3MusicWidgetView: View {
   @Environment(\.widgetFamily) var family
-  /// 渲染模式：正常（fullColor）/ 着色或透明（accented，iOS 18+ 着色样式、
-  /// iOS 26 透明样式都走 accented——背景被玻璃材质替换、内容被强制染色）
-  @Environment(\.widgetRenderingMode) private var renderingMode
   var entry: MusicEntry
 
   var body: some View {
@@ -473,45 +470,37 @@ struct MD3MusicWidgetView: View {
   /// accented（透明/着色）模式：containerBackground 会被系统替换成玻璃
   /// 材质，封面作为背景随之消失——此模式把封面挪进内容层原色渲染
   /// （.fullColor 防 iOS 26 强制染色），并叠加同一遮罩保证文字可读。
+  /// widgetRenderingMode 环境仅 iOS 16+，经 AccentedCoverContainer 包装。
   private func coverPlayerLayout(_ s: WidgetState) -> some View {
     let palette = coverPalette
-    let accented = renderingMode != .fullColor
     let stale = s.isStaleHeartbeat
-    return ZStack {
-      if accented, let image = s.coverImage {
-        GeometryReader { geo in
-          Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .accentedFullColor()
-        }
+    let content = VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      VStack(spacing: 3) {
+        Text(stale || s.title.isEmpty ? "MD3Music" : s.title)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundColor(palette.textColor)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Text(stale ? "未在播放" : (s.artist.isEmpty ? "未在播放" : s.artist))
+          .font(.system(size: 10))
+          .foregroundColor(palette.subTextColor)
+          .lineLimit(1)
+          .truncationMode(.tail)
       }
-      if accented {
-        scrimGradient(palette)
-      }
-      VStack(spacing: 0) {
-        Spacer(minLength: 0)
-        VStack(spacing: 3) {
-          Text(stale || s.title.isEmpty ? "MD3Music" : s.title)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(palette.textColor)
-            .lineLimit(1)
-            .truncationMode(.tail)
-          Text(stale ? "未在播放" : (s.artist.isEmpty ? "未在播放" : s.artist))
-            .font(.system(size: 10))
-            .foregroundColor(palette.subTextColor)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-        .padding(.horizontal, 12)
-        Spacer(minLength: 0)
-        transportRow(s, palette: palette)
-          .padding(.bottom, 14)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .padding(.horizontal, 12)
+      Spacer(minLength: 0)
+      transportRow(s, palette: palette)
+        .padding(.bottom, 14)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    if #available(iOSApplicationExtension 16.0, *) {
+      return AnyView(
+        AccentedCoverContainer(
+          image: s.coverImage, scrim: scrimGradient(palette)
+        ) { content })
+    }
+    return AnyView(content)
   }
 
   // MARK: 中号：私人FM电台卡（1:1 对齐 Android widget_personal_fm）
@@ -653,7 +642,6 @@ struct MD3MusicWidgetView: View {
         .foregroundColor(fm.onPrimary)
       }
       .frame(width: size, height: size)
-      .accentedFullColor()
     }
   }
 
@@ -744,7 +732,6 @@ struct MD3MusicWidgetView: View {
           .foregroundColor(Color(palette.onAccent))
           .frame(width: 40, height: 40)
           .background(Circle().fill(Color(palette.accent)))
-          .accentedFullColor()
       }
       transportButton(action: "next") {
         Image(systemName: "forward.end.fill")
@@ -777,11 +764,43 @@ struct MD3MusicWidgetView: View {
   }
 }
 
+/// accented 渲染模式的封面容器（widgetRenderingMode 仅 iOS 16+）：
+/// 透明/着色样式下 containerBackground 被玻璃材质替换，封面（原本作为
+/// 背景）随之消失——此容器把封面挪进内容层原色渲染并叠加遮罩保证
+/// 文字可读；正常模式直接透传内容。
+@available(iOSApplicationExtension 16.0, *)
+private struct AccentedCoverContainer<Content: View>: View {
+  @Environment(\.widgetRenderingMode) private var renderingMode
+  let image: UIImage?
+  let scrim: LinearGradient
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    if renderingMode != .fullColor, let image {
+      ZStack {
+        GeometryReader { geo in
+          Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .accentedFullColor()
+        }
+        scrim
+        content()
+      }
+    } else {
+      content()
+    }
+  }
+}
+
 /// 着色/透明（accented）渲染模式保留原色：iOS 18+ 着色样式、iOS 26 透明
-/// 样式下系统默认把不透明内容（封面图、彩色圆底按钮）强制染成单色白——
-/// 截图里「封面变白块、按钮丢失」的直接原因。按视图标记 .fullColor 保留
-/// 原始颜色（Apple WWDC25 官方推荐做法）。
-extension View {
+/// 样式下系统默认把不透明图片强制染成单色白——截图里「封面变白块」的
+/// 直接原因。widgetAccentedRenderingMode 是 **Image 的实例方法**（非通用
+/// View 修饰符），按 Apple WWDC25 官方推荐对图片标记 .fullColor 保留
+/// 原始颜色。
+extension Image {
   @ViewBuilder
   func accentedFullColor() -> some View {
     if #available(iOSApplicationExtension 18.0, *) {
