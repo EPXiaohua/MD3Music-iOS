@@ -387,11 +387,21 @@ class SpectrumService with WidgetsBindingObserver {
       if (last == null ||
           DateTime.now().difference(last) >=
               const Duration(milliseconds: 1500)) {
-        // iOS 不降级：MTAudioProcessingTap 自 iOS 6 起全版本支持，不存在
-        // "设备不支持"的场景。播放失败/缓冲/暂停期间没有 PCM 流经 tap，
-        // FFT 自然不到达——此时频谱保持静止即可；旧逻辑在 1.5s 无数据时
-        // 误降级模拟并弹"设备不支持"，网络差导致播放失败时必然触发。
-        if (_isIos) return;
+        // iOS 不降级模拟：MTAudioProcessingTap 自 iOS 6 起全版本支持，不存在
+        // "设备不支持"的场景；播放失败/缓冲/暂停期间没有 PCM 流经 tap，
+        // FFT 自然不到达——频谱保持静止即可，模拟降级只会弹"设备不支持"。
+        // 但 tap 重挂存在概率性错窗（diag 实锤：切歌时 stop→start 落在新
+        // item 就绪前，附加失败后永不自愈，柱体冻结到暂停/离开页面），播放
+        // 中断流仍要走 rebind 恢复，只跳过模拟降级。
+        if (_isIos) {
+          if (!_recovering &&
+              DateTime.now()
+                      .difference(_lastRecoveryAt ?? DateTime.now()) >=
+                  const Duration(seconds: 5)) {
+            unawaited(_recoverNative());
+          }
+          return;
+        }
         DiagnosticLogger.instance.warning(
           '[Spectrum] FFT stream stalled, use simulated fallback',
         );
