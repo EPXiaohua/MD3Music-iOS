@@ -172,6 +172,19 @@ String? safePlaybackErrorMessage(String? error) {
 bool kMiniPlayerSkipNextEntrance = false;
 
 class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    // 小组件 URL（iOS 15/16 的 Link/widgetURL 兜底路径）：FlutterAppDelegate
+    // 会把 openURL 同时转发给 Flutter 引擎（pushRouteInformation），默认
+    // 实现按命名路由 push——应用没有对应路由直接崩溃（diag 实锤：
+    // _onUnknownRoute null check）。URL 已由 SceneDelegate → WidgetSync
+    // 原生链路转发命令，这里只需拦截吞掉，防默认路由崩溃。
+    final uri = routeInformation.uri;
+    if (uri.scheme == 'md3music' && uri.host == 'widget') {
+      return true;
+    }
+    return super.didPushRouteInformation(routeInformation);
+  }
   Timer? _idleKeepaliveStopTimer;
   int _idleKeepaliveStopTimerGeneration = 0;
   bool _idleKeepaliveEligible = false;
@@ -1937,11 +1950,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           continue; // 装载/缓冲中不判定，否则弱网会误判
         }
         final pos0 = service.position;
+        final watchedSongId = _currentSong?.id;
         await Future<void>.delayed(const Duration(seconds: 5));
         if (token != _suspendDeathWatchToken || _isDisposed) {
           return;
         }
         if (!service.playing) return;
+        // 测量窗口内切过歌：position 因换 item 被重置（旧歌 X 秒 → 新歌
+        // 从 0 起走），「没走针」是换歌造成的假象——diag 实锤在播时误判
+        // 死亡触发 rebuild，播放中 dispose 旧播放器造成上一首残留。
+        // 不判死，重测下一轮（新一轮自然取到新歌的位置基线）。
+        if (_currentSong?.id != watchedSongId) continue;
         if (service.position > pos0) {
           return; // 在走针：播放器是活的，解除观察
         }
@@ -8456,6 +8475,16 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       // setUrl 失败自愈链完全不会触发（6.0.6 修复只覆盖了切歌/失败路径）。
       // 回前台后短窗观察 position 走针，判死即重建播放器重播当前歌。
       if (Platform.isIOS) {
+        // 挂起期间系统可能停用音频会话（中断结束未恢复 / media services
+        // reset 的变体）：AVPlayer 解码管线活着——进度走、频谱 tap 采得到
+        // PCM——但扬声器无声（diag 实锤：16:48:05 播放中无声、频谱在动）。
+        // just_audio fork 只在 load 路径用 play() 重激活会话（覆盖切歌），
+        // 「不切歌持续播」的场景没人管；这里回前台若在播就补一次幂等
+        // play()（native play 负责重新激活会话并恢复倍速）。
+        final service = _audioService;
+        if (service != null && service.playing) {
+          unawaited(service.playCommand());
+        }
         _armSuspendDeathWatch();
       }
       // iOS：挂起恢复可能杀掉本地 API 服务器处理线程（listen socket 残留
