@@ -781,6 +781,14 @@ class DesktopLyricService {
   /// 进度让首帧就位——start 是异步指令，只有真正激活后推送才被原生接受；
   /// 同时按需启停 tick 并刷新按钮高亮。
   void _onPipActiveChanged() {
+    // iOS：把 PiP 实际激活态同步进 _enabled——按钮高亮读的是 enabled
+    // （Android 悬浮窗的开关语义），iOS PiP 路径此前从不碰它，表现为
+    // 小窗已弹出但歌词按钮不高亮。不能走 enable()/disable()（那是
+    // Android 悬浮窗/Windows 路径，带权限检查与原生窗口副作用），只
+    // 同步标志；事实源是原生 didStart/didStop 终态回调。
+    if (Platform.isIOS) {
+      _enabled = _pipActive;
+    }
     if (_pipActive) {
       _bindProvidersFromContext();
       // 激活补推版式（字号/行式）再推歌词：PiP 首帧即按正确版式画
