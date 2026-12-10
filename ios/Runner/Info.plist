@@ -19,7 +19,10 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<!-- 备用桌面图标：旧版渐变音符图标（设置页「还原旧版本 App 图标」，
-	     经 setAlternateIconName 切换；主图标仍是 Assets.xcassets 的 AppIcon）。
+	     经 setAlternateIconName 切换；主图标仍是 AppIcon）。图标源是
+	     AppIconLegacy.icon（Icon Composer 图层稿），由构建设置
+	     ASSETCATALOG_COMPILER_ALTERNATE_APP_ICON_NAMES 驱动 actool 编译；
+	     iOS 26 对备用图标用 CFBundleIconName 严格名称解析。
 	     注意与 ~ipad 重复一份——iPad 的备选图标走 CFBundleIcons~ipad 键。 -->
 	<key>CFBundleIcons</key>
 	<dict>
@@ -27,10 +30,8 @@
 		<dict>
 			<key>AppIconLegacy</key>
 			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>AppIconLegacy</string>
-				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconLegacy</string>
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
@@ -42,10 +43,8 @@
 		<dict>
 			<key>AppIconLegacy</key>
 			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>AppIconLegacy</string>
-				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconLegacy</string>
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
