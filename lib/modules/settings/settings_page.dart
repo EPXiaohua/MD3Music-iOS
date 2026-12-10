@@ -7320,8 +7320,8 @@ class _SettingsPageState extends State<SettingsPage>
           // iOS 移植版仓库入口：指向上游仓库（Android 用户直接看上游发布页即可）
           if (Platform.isIOS)
             ListTile(
-              title: const Text('GitHub 仓库'),
-              subtitle: const Text('github.com/zzyoxml/md3Music · 上游仓库'),
+              title: const Text('上游 GitHub 仓库'),
+              subtitle: const Text('github.com/zzyoxml/md3Music'),
               leading: const Icon(Icons.code_outlined),
               trailing: const Icon(Icons.open_in_new, size: 18),
               onTap: () => _openProjectRepoUrl(),
