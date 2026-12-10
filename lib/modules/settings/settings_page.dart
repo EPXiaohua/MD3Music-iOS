@@ -7334,16 +7334,16 @@ class _SettingsPageState extends State<SettingsPage>
             trailing: const Icon(Icons.open_in_new, size: 18),
             onTap: () => openUpdateWebPage(updateMirrorWebsiteUrl),
           ),
-          // iOS 移植版仓库入口：指向上游仓库（Android 用户直接看上游发布页即可）
-          if (Platform.isIOS)
-            ListTile(
-              title: const Text('上游 GitHub 仓库'),
-              subtitle: const Text('github.com/zzyoxml/md3Music'),
-              leading: const Icon(Icons.code_outlined),
-              trailing: const Icon(Icons.open_in_new, size: 18),
-              onTap: () => _openProjectRepoUrl(),
-            ),
         ],
+        // iOS 移植版仓库入口：指向上游仓库（Android 用户直接看上游发布页即可）
+        if (Platform.isIOS)
+          ListTile(
+            title: const Text('上游 GitHub 仓库'),
+            subtitle: const Text('github.com/zzyoxml/md3Music'),
+            leading: const Icon(Icons.code_outlined),
+            trailing: const Icon(Icons.open_in_new, size: 18),
+            onTap: () => _openProjectRepoUrl(),
+          ),
         // 渲染引擎与版本号同属"当前构建的事实"，故并入版本组：
         // 由构建期 flavor 决定（skia / impeller），运行时不可切换，只读展示。
         // search: 渲染引擎 渲染 引擎 图形 兼容 skia impeller 构建
