@@ -79,13 +79,14 @@ jobs:
             echo "no xcresult found"
           fi
 
-      # 备用图标经典兜底机制：CI 三轮诊断确认，car 里 AppIconLegacy
-      # 默认外观的栈 rendition 数据损坏（暗色/单色正常、默认浅色空白，
-      # translucency/watchOS/shadow/SVG 滤镜逐一排除），疑为 actool 26.3
-      # 对备用 .icon 的编译 bug。改走经典机制兜底：用 actool 把同一份
-      # .icon 单独编译出平面 PNG（当年该稿作为主图标时即此产物、真机
-      # 显示正常），拷进 bundle 并给 CFBundleAlternateIcons 条目补
-      # CFBundleIconFiles。图标源仍是唯一图层稿，无手工静态图。
+      # 备用图标经典兜底机制：CI 多轮诊断确认，actool 26.3 把 .icon 编进
+      # car 时默认外观的栈 rendition 数据即损坏（暗色/单色正常、默认浅色
+      # 空白；translucency/watchOS/shadow/SVG 滤镜逐一排除；实测条目带
+      # CFBundleIconName 时 iOS 26 优先走 car 解析、无视现成 PNG 文件）。
+      # 故 .icon 已移出 Xcode target（完全不进 car），由本步骤用 actool
+      # 把同一份图层稿单独编译出平面 PNG（当年该稿作为主图标时即此产物、
+      # 真机显示正常），拷进 bundle 并手写纯 CFBundleIconFiles 条目。
+      # 图标源仍是唯一图层稿，无手工静态图。
       - name: Add flattened alternate icon files (classic mechanism)
         run: |
           rm -rf /tmp/legacy_icon && mkdir -p /tmp/legacy_icon
@@ -108,9 +109,19 @@ jobs:
             cp "$PHONE" "$APP/AppIconLegacy60x60@2x.png"
             cp "$IPAD" "$APP/AppIconLegacy76x76@2x~ipad.png"
             PLIST="$APP/Info.plist"
+            # 条目整体手写（actool 已不再生成备用条目）：只留
+            # CFBundleIconFiles，绝不能带 CFBundleIconName——上一轮实证
+            # 只要条目里有 IconName，iOS 26 就优先走 car 解析（默认外观
+            # 栈数据损坏 → 空白），完全无视 bundle 里现成的 PNG 文件。
+            /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
@@ -281,9 +292,19 @@ jobs:
             cp "$PHONE" "$APP/AppIconLegacy60x60@2x.png"
             cp "$IPAD" "$APP/AppIconLegacy76x76@2x~ipad.png"
             PLIST="$APP/Info.plist"
+            # 条目整体手写（actool 已不再生成备用条目）：只留
+            # CFBundleIconFiles，绝不能带 CFBundleIconName——上一轮实证
+            # 只要条目里有 IconName，iOS 26 就优先走 car 解析（默认外观
+            # 栈数据损坏 → 空白），完全无视 bundle 里现成的 PNG 文件。
+            /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
