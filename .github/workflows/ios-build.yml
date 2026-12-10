@@ -87,6 +87,41 @@ jobs:
           cp -R Runner.app Payload/Runner.app
           zip -qry ../MD3Music-unsigned.ipa Payload
 
+      # 备用图标（AppIconLegacy.icon）排查：actool 带 --alternate-app-icon
+      # 却始终无产物、真机切换显示空白。本步骤总是运行，直接给出四项铁证：
+      # 最终 Info.plist 的 CFBundleIcons 段、Assets.car 内的图标清单、
+      # bundle 根目录的图标文件、actool 中间产物 plist。
+      - name: Diagnose alternate icon packaging
+        if: always()
+        run: |
+          APP="build/ios/Release-iphoneos/Runner.app"
+          {
+            echo "## Alternate icon packaging diagnostics"
+            echo ""
+            echo "### Final Info.plist CFBundleIcons section"
+            echo '```'
+            plutil -convert xml1 -o - "$APP/Info.plist" 2>&1 | grep -A 40 "CFBundleIcons" | head -80
+            echo '```'
+            echo ""
+            echo "### Bundle root icon/car files"
+            echo '```'
+            ls -la "$APP" 2>&1 | grep -i -e icon -e car
+            echo '```'
+            echo ""
+            echo "### Assets.car icon renditions (assetutil)"
+            echo '```'
+            xcrun assetutil --info "$APP/Assets.car" 2>&1 | grep -i -B 2 -A 10 "appicon" | head -120
+            echo '```'
+            echo ""
+            echo "### actool generated partial plist"
+            echo '```'
+            find ~/Library/Developer/Xcode/DerivedData -name "assetcatalog_generated_info.plist*" 2>/dev/null | head -2 | while read P; do
+              echo "--- $P"
+              plutil -p "$P" 2>&1 | head -40
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Diagnose actool/icon build (results in job summary)
         if: failure()
         run: |
