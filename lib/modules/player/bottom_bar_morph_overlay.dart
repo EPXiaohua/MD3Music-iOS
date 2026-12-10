@@ -754,24 +754,33 @@ class PlayerBarLyricButton extends StatelessWidget {
     if (widthFactor <= 0.001 || opacity <= 0.001) {
       return const SizedBox.shrink();
     }
-    final colorScheme = Theme.of(context).colorScheme;
-    final enabled = DesktopLyricService.instance.enabled;
-    final button = IconButton(
-      visualDensity: VisualDensity.compact,
-      tooltip: enabled ? '关闭桌面歌词' : '开启桌面歌词',
-      icon: Icon(
-        enabled ? Icons.lyrics : Icons.lyrics_outlined,
-        color: enabled ? colorScheme.primary : null,
-      ),
-      onPressed: () => toggleDesktopLyricFromBar(context),
-    );
-    if (opacity >= 1.0 && widthFactor >= 1.0) return button;
-    return ClipRect(
-      child: Align(
-        alignment: Alignment.centerLeft,
-        widthFactor: widthFactor.clamp(0.0, 1.0),
-        child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: button),
-      ),
+    // 高亮态跟随 DesktopLyricService 实时通知（notifyListeners）：iOS 歌词
+    // PiP 的终态由原生 didStart/didStop 异步回调（数百 ms），本按钮此前只在
+    // 点按后 markNeedsBuild 一次——那一刻终态未到，高亮与 PiP 实际状态
+    // 错位（点开不高亮、点关反高亮）。full_player 侧有 listener 无此问题。
+    return ListenableBuilder(
+      listenable: DesktopLyricService.instance,
+      builder: (context, _) {
+        final colorScheme = Theme.of(context).colorScheme;
+        final enabled = DesktopLyricService.instance.enabled;
+        final button = IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: enabled ? '关闭桌面歌词' : '开启桌面歌词',
+          icon: Icon(
+            enabled ? Icons.lyrics : Icons.lyrics_outlined,
+            color: enabled ? colorScheme.primary : null,
+          ),
+          onPressed: () => toggleDesktopLyricFromBar(context),
+        );
+        if (opacity >= 1.0 && widthFactor >= 1.0) return button;
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: widthFactor.clamp(0.0, 1.0),
+            child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: button),
+          ),
+        );
+      },
     );
   }
 }

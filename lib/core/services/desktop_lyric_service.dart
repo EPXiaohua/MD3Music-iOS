@@ -103,7 +103,7 @@ bool get _isDesktopPlatform {
       defaultTargetPlatform == TargetPlatform.linux;
 }
 
-class DesktopLyricService {
+class DesktopLyricService implements Listenable {
   static final DesktopLyricService instance = DesktopLyricService._();
   DesktopLyricService._() {
     // AM 歌词偏好变化（字号/行距/字重/字体/副行/动态取色）→ 锁屏歌词跟随重推
