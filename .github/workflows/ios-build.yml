@@ -79,6 +79,47 @@ jobs:
             echo "no xcresult found"
           fi
 
+      # 备用图标经典兜底机制：CI 三轮诊断确认，car 里 AppIconLegacy
+      # 默认外观的栈 rendition 数据损坏（暗色/单色正常、默认浅色空白，
+      # translucency/watchOS/shadow/SVG 滤镜逐一排除），疑为 actool 26.3
+      # 对备用 .icon 的编译 bug。改走经典机制兜底：用 actool 把同一份
+      # .icon 单独编译出平面 PNG（当年该稿作为主图标时即此产物、真机
+      # 显示正常），拷进 bundle 并给 CFBundleAlternateIcons 条目补
+      # CFBundleIconFiles。图标源仍是唯一图层稿，无手工静态图。
+      - name: Add flattened alternate icon files (classic mechanism)
+        run: |
+          rm -rf /tmp/legacy_icon && mkdir -p /tmp/legacy_icon
+          xcrun actool ios/Runner/AppIconLegacy.icon \
+            --compile /tmp/legacy_icon \
+            --app-icon AppIconLegacy \
+            --platform iphoneos --minimum-deployment-target 15.0 \
+            --target-device iphone --target-device ipad \
+            --output-partial-info-plist /tmp/legacy_icon/partial.plist 2>&1 | tail -20
+          echo "===== /tmp/legacy_icon ====="
+          ls -la /tmp/legacy_icon
+          PHONE=$(find /tmp/legacy_icon -name "*60x60@2x.png" | head -1)
+          IPAD=$(find /tmp/legacy_icon -name "*76x76@2x~ipad.png" | head -1)
+          if [ -z "$PHONE" ] || [ -z "$IPAD" ]; then
+            echo "::warning::actool did not produce flattened legacy icon PNGs; classic mechanism skipped"
+            exit 0
+          fi
+          for APP in build/ios/Release-iphoneos/Runner.app build/ios/iphoneos/Runner.app; do
+            [ -d "$APP" ] || continue
+            cp "$PHONE" "$APP/AppIconLegacy60x60@2x.png"
+            cp "$IPAD" "$APP/AppIconLegacy76x76@2x~ipad.png"
+            PLIST="$APP/Info.plist"
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            plutil -convert binary1 "$PLIST"
+            echo "===== patched $APP ====="
+            ls -la "$APP" | grep -i -e legacy -e "60x60" -e "76x76"
+            plutil -convert xml1 -o - "$PLIST" | grep -A 20 CFBundleAlternateIcons
+          done
+
       - name: Package standard unsigned ipa
         run: |
           cd build/ios/iphoneos
@@ -216,6 +257,41 @@ jobs:
             sleep 30
           done
           exit 1
+
+      # 3D 变体重新构建会覆盖产物，打包前同样补一遍备用图标经典兜底
+      - name: Add flattened alternate icon files (classic mechanism)
+        run: |
+          rm -rf /tmp/legacy_icon && mkdir -p /tmp/legacy_icon
+          xcrun actool ios/Runner/AppIconLegacy.icon \
+            --compile /tmp/legacy_icon \
+            --app-icon AppIconLegacy \
+            --platform iphoneos --minimum-deployment-target 15.0 \
+            --target-device iphone --target-device ipad \
+            --output-partial-info-plist /tmp/legacy_icon/partial.plist 2>&1 | tail -20
+          echo "===== /tmp/legacy_icon ====="
+          ls -la /tmp/legacy_icon
+          PHONE=$(find /tmp/legacy_icon -name "*60x60@2x.png" | head -1)
+          IPAD=$(find /tmp/legacy_icon -name "*76x76@2x~ipad.png" | head -1)
+          if [ -z "$PHONE" ] || [ -z "$IPAD" ]; then
+            echo "::warning::actool did not produce flattened legacy icon PNGs; classic mechanism skipped"
+            exit 0
+          fi
+          for APP in build/ios/Release-iphoneos/Runner.app build/ios/iphoneos/Runner.app; do
+            [ -d "$APP" ] || continue
+            cp "$PHONE" "$APP/AppIconLegacy60x60@2x.png"
+            cp "$IPAD" "$APP/AppIconLegacy76x76@2x~ipad.png"
+            PLIST="$APP/Info.plist"
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
+            plutil -convert binary1 "$PLIST"
+            echo "===== patched $APP ====="
+            ls -la "$APP" | grep -i -e legacy -e "60x60" -e "76x76"
+            plutil -convert xml1 -o - "$PLIST" | grep -A 20 CFBundleAlternateIcons
+          done
 
       - name: Package 3D variant unsigned ipa
         run: |
