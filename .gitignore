@@ -27,6 +27,8 @@ migrate_working_dir/
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
+# CI 生成的备用图标 appiconset（由 AppIconLegacy.icon 自动编译，见 ios-build.yml）
+ios/Runner/Assets.xcassets/AppIconLegacy.appiconset/
 .dart_tool/
 .flutter-plugins-dependencies
 .pub-cache/
