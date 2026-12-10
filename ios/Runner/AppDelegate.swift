@@ -93,6 +93,38 @@ import AVKit
     // 图片保存到相册（对齐 Android ImageSaverPlugin.kt）。
     ImageSaverPlugin.shared.attach(messenger: messenger)
 
+    // 桌面图标切换（与 Android 的 com.md3music.md3music/app_icon 同名同协议）。
+    // Android 走 activity-alias；iOS 用 setAlternateIconName（系统会弹确认框）。
+    // AppIconLegacy 在 Info.plist CFBundleAlternateIcons + Assets.xcassets 声明。
+    FlutterMethodChannel(name: "com.md3music.md3music/app_icon", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        switch call.method {
+        case "setLegacyIcon":
+          let legacy = (call.arguments as? Bool) == true
+          let target = legacy ? "AppIconLegacy" : nil
+          if UIApplication.shared.alternateIconName == target {
+            result(true)
+            return
+          }
+          UIApplication.shared.setAlternateIconName(target) { error in
+            if let error {
+              NSLog("[MD3Music] setAlternateIconName(\(legacy)) failed: \(error.localizedDescription)")
+              result(FlutterError(
+                code: "icon_switch_failed",
+                message: error.localizedDescription,
+                details: nil))
+            } else {
+              NSLog("[MD3Music] alternate icon switched to \(legacy ? "AppIconLegacy" : "primary")")
+              result(true)
+            }
+          }
+        case "getLegacyIcon":
+          result(UIApplication.shared.alternateIconName == "AppIconLegacy")
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+
     // iOS 锁屏/控制中心 Now Playing 信息与远程命令。
     // Android 的锁屏/通知由 Media3 MediaSession 负责，不经过此 channel，
     // 本 channel 仅在 iOS Runner 内注册，互不影响。

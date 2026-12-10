@@ -990,6 +990,18 @@ class _SettingsPageState extends State<SettingsPage>
         .getUpdateReminderEnabled();
     final legacyAppIconEnabled = await _settingsRepository
         .getLegacyAppIconEnabled();
+    // iOS：桌面图标由系统保存（setAlternateIconName），以系统实况为准——
+    // 用户在系统确认弹窗拒绝过、或主屏幕图标被系统还原时，持久化偏好
+    // 会与实况背离；Android 的 activity-alias 无此问题（切换即真相）。
+    var legacyAppIconResolved = legacyAppIconEnabled;
+    if (Platform.isIOS) {
+      try {
+        final actual = await _appIconChannel.invokeMethod<bool>(
+          'getLegacyIcon',
+        );
+        if (actual != null) legacyAppIconResolved = actual;
+      } catch (_) {}
+    }
     final pendingUpdateVersion = await _settingsRepository
         .getUpdateLastNotifiedVersion();
     final desktopModeEnabled = await _settingsRepository
@@ -1024,7 +1036,7 @@ class _SettingsPageState extends State<SettingsPage>
       _uploadListeningDuration = uploadListeningDuration;
       _listenStatsRecordingEnabled = listenStatsRecordingEnabled;
       _updateReminderEnabled = updateReminderEnabled;
-      _legacyAppIconEnabled = legacyAppIconEnabled;
+      _legacyAppIconEnabled = legacyAppIconResolved;
       _pendingUpdateVersion = pendingUpdateVersion;
       // 桌面布局改为直读全局判定源，这里同步全局值而非本地字段。
       // 写全局源而不是仅记日志：app.dart 的启动同步可能尚未跑到
@@ -1195,7 +1207,8 @@ class _SettingsPageState extends State<SettingsPage>
     await _settingsRepository.setUpdateReminderEnabled(value);
   }
 
-  /// 通过 Android activity-alias 切换桌面图标；失败时保持开关原值。
+  /// 切换桌面图标：Android 走 activity-alias，iOS 走 setAlternateIconName
+  /// （同名通道由双端原生各自实现）；失败时保持开关原值。
   Future<void> _setLegacyAppIconEnabled(bool value) async {
     AppHaptics.lightImpact(HapticCategory.control);
     try {
@@ -1207,7 +1220,7 @@ class _SettingsPageState extends State<SettingsPage>
       showToast('切换应用图标失败：${error.message ?? error.code}');
     } on MissingPluginException {
       if (!mounted) return;
-      showToast('当前 Android 构建不支持切换应用图标');
+      showToast('当前构建不支持切换应用图标');
     }
   }
 
@@ -7257,11 +7270,15 @@ class _SettingsPageState extends State<SettingsPage>
             _setUpdateReminderEnabled(value);
           },
         ),
-        if (Platform.isAndroid) ...[
+        if (Platform.isAndroid || Platform.isIOS) ...[
           // search: 图标 旧版 桌面图标 恢复
           SwitchListTile(
             title: const Text('还原旧版本 App 图标'),
-            subtitle: const Text('将桌面图标切换为旧版渐变音符图标'),
+            subtitle: Text(
+              Platform.isIOS
+                  ? '将桌面图标切换为旧版渐变音符图标，切换时系统会弹确认框'
+                  : '将桌面图标切换为旧版渐变音符图标',
+            ),
             value: _legacyAppIconEnabled,
             onChanged: (value) {
               // ignore: discarded_futures

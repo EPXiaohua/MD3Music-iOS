@@ -18,6 +18,39 @@
 	<string>md3music</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<!-- 备用桌面图标：旧版渐变音符图标（设置页「还原旧版本 App 图标」，
+	     经 setAlternateIconName 切换；主图标仍是 Assets.xcassets 的 AppIcon）。
+	     注意与 ~ipad 重复一份——iPad 的备选图标走 CFBundleIcons~ipad 键。 -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>AppIconLegacy</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconLegacy</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>AppIconLegacy</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconLegacy</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
