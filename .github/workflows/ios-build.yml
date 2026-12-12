@@ -94,10 +94,10 @@ jobs:
           img.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: NSRect(origin: .zero, size: img.size), operation: .copy, fraction: 1.0)
           ctx?.flushGraphics()
           NSGraphicsContext.restoreGraphicsState()
-          guard let data = rep.representationUsing(type: .png, properties: [:]) else { exit(5) }
+          guard let data = rep.representation(using: .png, properties: [:]) else { exit(5) }
           try data.write(to: URL(fileURLWithPath: dst))
           EOF
-          swiftc /tmp/flatten_icon.swift -o /tmp/flatten_icon 2>&1 | head -5
+          swiftc /tmp/flatten_icon.swift -o /tmp/flatten_icon
           /tmp/flatten_icon "$SRC" "$ICONSET_DIR/AppIconLegacy1024.png" 1024
           sips -g pixelWidth "$ICONSET_DIR/AppIconLegacy1024.png"
 
