@@ -56,14 +56,17 @@ jobs:
           cd kugou_api_server/rust
           ./build_ios.sh
 
-      # 备用图标机制（实证结论）：actool 26.3 只要收到 --alternate-app-icon
-      # 标志（由 ALTERNATE_APPICON_NAMES 构建设置触发），就会对该
-      # appiconset 静默零渲染——plist 条目照常生成、car 零 rendition、
-      # 零警告（RGBA/RGB 均复现）。而未引用的 appiconset 会被正常编进
-      # car（成熟开源客户端即此机制，plist 条目安装时注入）。
-      # 故构建设置已移除，appiconset 由本步骤从唯一图层稿
-      # AppIconLegacy.icon 自动生成（压平去 alpha 后放大 1024），
-      # plist 条目在打包前幂等补写，无手工静态图。
+      # 备用图标机制（实证结论）：
+      # 1. actool 26.3 对带 --alternate-app-icon 的 appiconset 静默零渲染；
+      # 2. 无引用 appiconset 也被跳过；唯一有效的是
+      #    ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS=YES——
+      #    它让 actool 编出 AppIconLegacy rendition 并生成 plist 条目；
+      # 3. 但单尺寸格式产出的 rendition 为 Monochrome 灰度（内容异常），
+      #    且 iOS 26 要求备用图标为经典全尺寸格式
+      #    （20/29/40/60/76/83.5/1024 齐备，1024 必须存在）。
+      # 故本步骤经 JPEG 中转压掉 alpha（源背景不透明，无视觉损失），
+      # 以经典格式生成全部尺寸，file 命令验证色彩空间。
+      # 图标源仍是唯一图层稿 AppIconLegacy.icon，无手工静态图。
       # 注意：.icon 直接进 car 的栈 rendition 会被 actool 26.3 编坏
       # （默认外观空白），故 .icon 绝不能放进 target/Resources。
       - name: Generate AppIconLegacy appiconset from .icon
@@ -79,40 +82,50 @@ jobs:
           SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
           test -n "$SRC" || { echo "::error::no legacy icon PNG produced at all"; exit 1; }
           ICONSET_DIR="ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
-          mkdir -p "$ICONSET_DIR"
-          # actool 26.3 会静默丢弃带 alpha 通道的备用 appiconset 图标
-          # （主图标不受影响；主 icon-1024.png 为 RGB 无 alpha）。用
-          # Swift（runner 自带 swiftc）压平为不透明 RGB 并放大到 1024。
-          cat > /tmp/flatten_icon.swift <<'EOF'
-          import AppKit
-          let args = CommandLine.arguments
-          if args.count < 3 { exit(2) }
-          let src = args[1], dst = args[2]
-          var side = 1024
-          if args.count > 3 { side = Int(args[3]) ?? 1024 }
-          guard let img = NSImage(contentsOfFile: src) else { exit(3) }
-          guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(4) }
-          NSGraphicsContext.saveGraphicsState()
-          let ctx = NSGraphicsContext(bitmapImageRep: rep)
-          NSGraphicsContext.current = ctx
-          img.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: NSRect(origin: .zero, size: img.size), operation: .copy, fraction: 1.0)
-          ctx?.flushGraphics()
-          NSGraphicsContext.restoreGraphicsState()
-          guard let data = rep.representation(using: .png, properties: [:]) else { exit(5) }
-          try data.write(to: URL(fileURLWithPath: dst))
-          EOF
-          swiftc /tmp/flatten_icon.swift -o /tmp/flatten_icon
-          /tmp/flatten_icon "$SRC" "$ICONSET_DIR/AppIconLegacy1024.png" 1024
-          sips -g pixelWidth "$ICONSET_DIR/AppIconLegacy1024.png"
+          rm -rf "$ICONSET_DIR" && mkdir -p "$ICONSET_DIR"
+          # JPEG 无 alpha 通道，中转一次即压平（背景不透明无视觉损失）
+          sips -s format jpeg -s formatOptions best "$SRC" \
+            --out /tmp/legacy1024/flat.jpg >/dev/null
+          sips -z 1024 1024 /tmp/legacy1024/flat.jpg \
+            --out /tmp/legacy1024/master.jpg >/dev/null
+          sips -s format png /tmp/legacy1024/master.jpg \
+            --out "$ICONSET_DIR/icon-1024.png" >/dev/null
+          gen() { sips -z "$2" "$2" /tmp/legacy1024/master.jpg --out "$ICONSET_DIR/$1" >/dev/null; }
+          gen icon-20@2x.png 40
+          gen icon-20@3x.png 60
+          gen icon-29@2x.png 58
+          gen icon-29@3x.png 87
+          gen icon-40@2x.png 80
+          gen icon-40@3x.png 120
+          gen icon-60@2x.png 120
+          gen icon-60@3x.png 180
+          gen icon-20.png 20
+          gen icon-29.png 29
+          gen icon-40.png 40
+          gen icon-76@2x.png 152
+          gen icon-83.5@2x.png 167
+          file "$ICONSET_DIR/icon-1024.png"
+          file "$ICONSET_DIR/icon-60@2x.png"
           cat > "$ICONSET_DIR/Contents.json" <<'EOF'
           {
             "images" : [
-              {
-                "filename" : "AppIconLegacy1024.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
-              }
+              { "size" : "20x20", "idiom" : "iphone", "filename" : "icon-20@2x.png", "scale" : "2x" },
+              { "size" : "20x20", "idiom" : "iphone", "filename" : "icon-20@3x.png", "scale" : "3x" },
+              { "size" : "29x29", "idiom" : "iphone", "filename" : "icon-29@2x.png", "scale" : "2x" },
+              { "size" : "29x29", "idiom" : "iphone", "filename" : "icon-29@3x.png", "scale" : "3x" },
+              { "size" : "40x40", "idiom" : "iphone", "filename" : "icon-40@2x.png", "scale" : "2x" },
+              { "size" : "40x40", "idiom" : "iphone", "filename" : "icon-40@3x.png", "scale" : "3x" },
+              { "size" : "60x60", "idiom" : "iphone", "filename" : "icon-60@2x.png", "scale" : "2x" },
+              { "size" : "60x60", "idiom" : "iphone", "filename" : "icon-60@3x.png", "scale" : "3x" },
+              { "size" : "20x20", "idiom" : "ipad", "filename" : "icon-20.png", "scale" : "1x" },
+              { "size" : "20x20", "idiom" : "ipad", "filename" : "icon-20@2x.png", "scale" : "2x" },
+              { "size" : "29x29", "idiom" : "ipad", "filename" : "icon-29.png", "scale" : "1x" },
+              { "size" : "29x29", "idiom" : "ipad", "filename" : "icon-29@2x.png", "scale" : "2x" },
+              { "size" : "40x40", "idiom" : "ipad", "filename" : "icon-40.png", "scale" : "1x" },
+              { "size" : "40x40", "idiom" : "ipad", "filename" : "icon-40@2x.png", "scale" : "2x" },
+              { "size" : "76x76", "idiom" : "ipad", "filename" : "icon-76@2x.png", "scale" : "2x" },
+              { "size" : "83.5x83.5", "idiom" : "ipad", "filename" : "icon-83.5@2x.png", "scale" : "2x" },
+              { "size" : "1024x1024", "idiom" : "ios-marketing", "filename" : "icon-1024.png", "scale" : "1x" }
             ],
             "info" : {
               "author" : "xcode",
