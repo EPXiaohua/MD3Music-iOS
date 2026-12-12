@@ -87,7 +87,7 @@ jobs:
           var side = 1024
           if args.count > 3 { side = Int(args[3]) ?? 1024 }
           guard let img = NSImage(contentsOfFile: src) else { exit(3) }
-          guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(4) }
+          guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(4) }
           NSGraphicsContext.saveGraphicsState()
           let ctx = NSGraphicsContext(bitmapImageRep: rep)
           NSGraphicsContext.current = ctx
