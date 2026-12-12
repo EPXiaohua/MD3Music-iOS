@@ -56,10 +56,14 @@ jobs:
           cd kugou_api_server/rust
           ./build_ios.sh
 
-      # 备用图标以普通 appiconset（纯 PNG rendition）参与编译——与主图标
-      # 完全同路径，任何外观下都能正常解析渲染。appiconset 由 CI 用
-      # actool 从唯一图层稿 AppIconLegacy.icon 自动生成（独立编译产物
-      # 已验证渲染完好），无手工静态图。
+      # 备用图标机制（实证结论）：actool 26.3 只要收到 --alternate-app-icon
+      # 标志（由 ALTERNATE_APPICON_NAMES 构建设置触发），就会对该
+      # appiconset 静默零渲染——plist 条目照常生成、car 零 rendition、
+      # 零警告（RGBA/RGB 均复现）。而未引用的 appiconset 会被正常编进
+      # car（成熟开源客户端即此机制，plist 条目安装时注入）。
+      # 故构建设置已移除，appiconset 由本步骤从唯一图层稿
+      # AppIconLegacy.icon 自动生成（压平去 alpha 后放大 1024），
+      # plist 条目在打包前幂等补写，无手工静态图。
       # 注意：.icon 直接进 car 的栈 rendition 会被 actool 26.3 编坏
       # （默认外观空白），故 .icon 绝不能放进 target/Resources。
       - name: Generate AppIconLegacy appiconset from .icon
@@ -145,6 +149,15 @@ jobs:
       - name: Package standard unsigned ipa
         run: |
           cd build/ios/iphoneos
+          # 补写备用图标 plist 条目（幂等）：car 里的 AppIconLegacy
+          # rendition 来自未引用的 appiconset，条目只带 CFBundleIconName
+          PLIST="$PWD/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
           rm -rf Payload
           mkdir -p Payload
           cp -R Runner.app Payload/Runner.app
@@ -283,6 +296,14 @@ jobs:
       - name: Package 3D variant unsigned ipa
         run: |
           cd build/ios/iphoneos
+          # 同上：3D 变体重建后同样补写备用图标 plist 条目
+          PLIST="$PWD/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
           rm -rf Payload
           mkdir -p Payload
           cp -R Runner.app Payload/Runner.app
