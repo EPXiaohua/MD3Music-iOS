@@ -100,6 +100,24 @@ jobs:
           swiftc /tmp/flatten_icon.swift -o /tmp/flatten_icon
           /tmp/flatten_icon "$SRC" "$ICONSET_DIR/AppIconLegacy1024.png" 1024
           sips -g pixelWidth "$ICONSET_DIR/AppIconLegacy1024.png"
+          cat > "$ICONSET_DIR/Contents.json" <<'EOF'
+          {
+            "images" : [
+              {
+                "filename" : "AppIconLegacy1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+          echo "===== generated appiconset ====="
+          ls -la "$ICONSET_DIR"
 
       # actool 备用图标行为实验矩阵：RGBA vs RGB × 有无
       # --alternate-app-icon 标志，验证"带 alpha 的备用 appiconset 被
@@ -157,24 +175,6 @@ jobs:
           ls -la "$T/outRGBnoflag" >> "$GITHUB_STEP_SUMMARY" 2>&1
           xcrun assetutil --info "$T/outRGBnoflag/Assets.car" 2>&1 | grep -i -A8 '"Name" : "AppIconLegacy' | head -40 >> "$GITHUB_STEP_SUMMARY" || echo "(no AppIconLegacy rendition in car)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat > "$ICONSET_DIR/Contents.json" <<'EOF'
-          {
-            "images" : [
-              {
-                "filename" : "AppIconLegacy1024.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
-              }
-            ],
-            "info" : {
-              "author" : "xcode",
-              "version" : 1
-            }
-          }
-          EOF
-          echo "===== generated appiconset ====="
-          ls -la "$ICONSET_DIR"
 
       # sqlite3 等 native assets hook 需从 GitHub 下载预编译库，偶发 504/超时
       # （曾两次导致构建失败），加重试兜底：每次失败后重新构建重跑 hook 下载
