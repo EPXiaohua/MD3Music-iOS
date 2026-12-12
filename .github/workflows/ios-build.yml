@@ -64,7 +64,7 @@ jobs:
       # （默认外观空白），故 .icon 绝不能放进 target/Resources。
       - name: Generate AppIconLegacy appiconset from .icon
         run: |
-          rm -rf /tmp/legacy1024 /tmp/legacy_mac && mkdir -p /tmp/legacy1024 /tmp/legacy_mac
+          rm -rf /tmp/legacy1024 && mkdir -p /tmp/legacy1024
           xcrun actool ios/Runner/AppIconLegacy.icon \
             --compile /tmp/legacy1024 --app-icon AppIconLegacy \
             --platform iphoneos --minimum-deployment-target 15.0 \
@@ -72,27 +72,91 @@ jobs:
             --output-partial-info-plist /tmp/legacy1024/p_ios.plist 2>&1 | tail -5
           echo "===== ios compile output ====="
           ls -la /tmp/legacy1024
-          # 尝试 macOS 编译拿原生 1024（512x512@2x 命名）
-          xcrun actool ios/Runner/AppIconLegacy.icon \
-            --compile /tmp/legacy_mac --app-icon AppIconLegacy \
-            --platform macosx --minimum-deployment-target 10.15 \
-            --target-device mac \
-            --output-partial-info-plist /tmp/legacy_mac/p_mac.plist 2>&1 | tail -5 || true
-          echo "===== mac compile output ====="
-          ls -la /tmp/legacy_mac || true
-          SRC=$(find /tmp/legacy_mac \( -name "*1024*.png" -o -name "*512*@2x.png" \) | head -1)
-          if [ -z "$SRC" ]; then
-            SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
-            echo "::warning::no native 1024 from mac compile; upscaling 120px with sips (blurry fallback)"
-          fi
+          SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
           test -n "$SRC" || { echo "::error::no legacy icon PNG produced at all"; exit 1; }
           ICONSET_DIR="ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
           mkdir -p "$ICONSET_DIR"
-          if [ "$(sips -g pixelWidth "$SRC" | awk '/pixelWidth/{print $2}')" != "1024" ]; then
-            sips -z 1024 1024 "$SRC" --out "$ICONSET_DIR/AppIconLegacy1024.png" >/dev/null
-          else
-            cp "$SRC" "$ICONSET_DIR/AppIconLegacy1024.png"
-          fi
+          # actool 26.3 会静默丢弃带 alpha 通道的备用 appiconset 图标
+          # （主图标不受影响；主 icon-1024.png 为 RGB 无 alpha）。用
+          # Swift（runner 自带 swiftc）压平为不透明 RGB 并放大到 1024。
+          cat > /tmp/flatten_icon.swift <<'EOF'
+          import AppKit
+          let args = CommandLine.arguments
+          if args.count < 3 { exit(2) }
+          let src = args[1], dst = args[2]
+          var side = 1024
+          if args.count > 3 { side = Int(args[3]) ?? 1024 }
+          guard let img = NSImage(contentsOfFile: src) else { exit(3) }
+          guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(4) }
+          NSGraphicsContext.saveGraphicsState()
+          let ctx = NSGraphicsContext(bitmapImageRep: rep)
+          NSGraphicsContext.current = ctx
+          img.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: NSRect(origin: .zero, size: img.size), operation: .copy, fraction: 1.0)
+          ctx?.flushGraphics()
+          NSGraphicsContext.restoreGraphicsState()
+          guard let data = rep.representationUsing(type: .png, properties: [:]) else { exit(5) }
+          try data.write(to: URL(fileURLWithPath: dst))
+          EOF
+          swiftc /tmp/flatten_icon.swift -o /tmp/flatten_icon 2>&1 | head -5
+          /tmp/flatten_icon "$SRC" "$ICONSET_DIR/AppIconLegacy1024.png" 1024
+          sips -g pixelWidth "$ICONSET_DIR/AppIconLegacy1024.png"
+
+      # actool 备用图标行为实验矩阵：RGBA vs RGB × 有无
+      # --alternate-app-icon 标志，验证"带 alpha 的备用 appiconset 被
+      # actool 26.3 静默丢弃"假设，并在下一轮日志中给出决定性证据。
+      - name: Experiment actool alternate icon matrix
+        if: always()
+        run: |
+          T=/tmp/icontest
+          rm -rf "$T" && mkdir -p "$T"
+          SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
+          sips -z 1024 1024 "$SRC" --out "$T/L1024_rgba.png" >/dev/null
+          /tmp/flatten_icon "$T/L1024_rgba.png" "$T/L1024_rgb.png" 1024
+          MAIN_PNG=ios/Runner/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          MAIN_JSON=ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json
+          write_single_json() {
+            cat > "$1/AppIconLegacy.appiconset/Contents.json" <<'EOF'
+          {
+            "images" : [
+              {
+                "filename" : "AppIconLegacy1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+          }
+          for V in RGBA RGB; do
+            C="$T/cat$V.xcassets"
+            mkdir -p "$C/AppIcon.appiconset" "$C/AppIconLegacy.appiconset"
+            cp "$MAIN_JSON" "$C/AppIcon.appiconset/Contents.json"
+            cp "$MAIN_PNG" "$C/AppIcon.appiconset/icon-1024.png"
+            cp "$T/L1024_$V.png" "$C/AppIconLegacy.appiconset/AppIconLegacy1024.png"
+            write_single_json "$C"
+            echo "### Variant $V (alternate flag)" >> "$GITHUB_STEP_SUMMARY"
+            xcrun actool "$C" --compile "$T/out$V" --app-icon AppIcon \
+              --alternate-app-icon AppIconLegacy \
+              --platform iphoneos --minimum-deployment-target 15.0 \
+              --target-device iphone --target-device ipad \
+              --output-partial-info-plist "$T/p$V.plist" 2>&1 | grep -v "^$" | head -20 >> "$GITHUB_STEP_SUMMARY" || true
+            ls -la "$T/out$V" >> "$GITHUB_STEP_SUMMARY" 2>&1
+            xcrun assetutil --info "$T/out$V/Assets.car" 2>&1 | grep -i -A8 '"Name" : "AppIconLegacy' | head -40 >> "$GITHUB_STEP_SUMMARY" || echo "(no AppIconLegacy rendition in car)" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "### Variant RGB (NO alternate flag, SideStore style)" >> "$GITHUB_STEP_SUMMARY"
+          xcrun actool "$T/catRGB.xcassets" --compile "$T/outRGBnoflag" --app-icon AppIcon \
+            --platform iphoneos --minimum-deployment-target 15.0 \
+            --target-device iphone --target-device ipad \
+            --output-partial-info-plist "$T/pRGBnoflag.plist" 2>&1 | grep -v "^$" | head -20 >> "$GITHUB_STEP_SUMMARY" || true
+          ls -la "$T/outRGBnoflag" >> "$GITHUB_STEP_SUMMARY" 2>&1
+          xcrun assetutil --info "$T/outRGBnoflag/Assets.car" 2>&1 | grep -i -A8 '"Name" : "AppIconLegacy' | head -40 >> "$GITHUB_STEP_SUMMARY" || echo "(no AppIconLegacy rendition in car)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat > "$ICONSET_DIR/Contents.json" <<'EOF'
           {
             "images" : [
