@@ -77,38 +77,15 @@ jobs:
             https://github.com/linebender/resvg/releases/download/v0.45.1/resvg-macos-aarch64.tar.gz
           mkdir -p /tmp/resvg_bin && tar -xzf /tmp/resvg.tar.gz -C /tmp/resvg_bin
           RESVG=$(find /tmp/resvg_bin -name resvg -type f | head -1)
-          test -n "$RESVG" && echo "resvg: $RESVG"
-          python3 - <<'PYEOF'
-          import os, subprocess, sys
-          icon = "ios/Runner/AppIconLegacy.icon"
-          assets = os.path.join(icon, "Assets")
-          resvg = None
-          for line in subprocess.run(["bash", "-c", "echo $RESVG"],
-                                     capture_output=True, text=True).stdout.splitlines():
-              resvg = line
-          for name in sorted(os.listdir(assets)):
-              if not name.endswith(".svg"):
-                  continue
-              svg = os.path.join(assets, name)
-              png = svg[:-4] + ".png"
-              if resvg:
-                  r = subprocess.run([resvg, svg, png], capture_output=True, text=True)
-                  if r.returncode != 0 or not os.path.exists(png):
-                      sys.exit(f"resvg failed for {name}: {r.stderr[:400]}")
-              else:
-                  import cairosvg
-                  cairosvg.svg2png(url=svg, write_to=png)
-          jpath = os.path.join(icon, "icon.json")
-          with open(jpath, encoding="utf-8") as f:
-              j = f.read()
-          j = j.replace(".svg", ".png")
-          with open(jpath, "w", encoding="utf-8") as f:
-              f.write(j)
-          for name in os.listdir(assets):
-              if name.endswith(".svg"):
-                  os.remove(os.path.join(assets, name))
-          print("converted:", sorted(os.listdir(assets)))
-          PYEOF
+          test -n "$RESVG" || { echo "::error::resvg binary not found in archive"; exit 1; }
+          echo "resvg: $RESVG"
+          for svg in ios/Runner/AppIconLegacy.icon/Assets/*.svg; do
+            png="${svg%.svg}.png"
+            "$RESVG" "$svg" "$png" || { echo "::error::resvg failed for $svg"; exit 1; }
+          done
+          # icon.json 引用 .svg → .png，并移除 SVG 源（仓库保持 SVG 不变）
+          sed -i '' 's/\.svg/\.png/g' ios/Runner/AppIconLegacy.icon/icon.json
+          rm -f ios/Runner/AppIconLegacy.icon/Assets/*.svg
           echo "===== converted icon assets ====="
           ls -la ios/Runner/AppIconLegacy.icon/Assets
           file ios/Runner/AppIconLegacy.icon/Assets/*.png
