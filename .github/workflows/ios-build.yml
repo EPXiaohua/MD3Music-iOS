@@ -72,22 +72,42 @@ jobs:
       - name: Generate AppIconLegacy appiconset from .icon
         run: |
           rm -rf /tmp/legacy1024 && mkdir -p /tmp/legacy1024
-          xcrun actool ios/Runner/AppIconLegacy.icon \
-            --compile /tmp/legacy1024 --app-icon AppIconLegacy \
-            --platform iphoneos --minimum-deployment-target 15.0 \
-            --target-device iphone --target-device ipad \
-            --output-partial-info-plist /tmp/legacy1024/p_ios.plist 2>&1 | tail -5
-          echo "===== ios compile output ====="
-          ls -la /tmp/legacy1024
-          SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
-          test -n "$SRC" || { echo "::error::no legacy icon PNG produced at all"; exit 1; }
+          # 首选 icontool（Icon Composer 自带命令行）原生渲染 1024：
+          # actool 扁平化只有 120px 小图，放大到 1024 会明显模糊；
+          # icontool 直接从图层稿按目标尺寸渲染，清晰度与主图标一致
+          ICONTOOL="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/icontool"
+          MASTER_JPG=""
+          if [ -x "$ICONTOOL" ]; then
+            "$ICONTOOL" ios/Runner/AppIconLegacy.icon \
+              --export-preview ios Light 1024 1024 1 /tmp/legacy1024/native1024.png || true
+            if [ -s /tmp/legacy1024/native1024.png ]; then
+              file /tmp/legacy1024/native1024.png
+              # JPEG 无 alpha 通道，中转一次即压平（背景不透明无视觉损失）
+              sips -s format jpeg -s formatOptions best /tmp/legacy1024/native1024.png \
+                --out /tmp/legacy1024/master.jpg >/dev/null
+              MASTER_JPG=/tmp/legacy1024/master.jpg
+            fi
+          else
+            echo "::warning::icontool not found at $ICONTOOL"
+          fi
+          if [ -z "$MASTER_JPG" ]; then
+            # 回退：actool 扁平化 120px 再放大（模糊但可用）
+            xcrun actool ios/Runner/AppIconLegacy.icon \
+              --compile /tmp/legacy1024 --app-icon AppIconLegacy \
+              --platform iphoneos --minimum-deployment-target 15.0 \
+              --target-device iphone --target-device ipad \
+              --output-partial-info-plist /tmp/legacy1024/p_ios.plist 2>&1 | tail -5
+            echo "===== ios compile output ====="
+            ls -la /tmp/legacy1024
+            SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
+            test -n "$SRC" || { echo "::error::no legacy icon PNG produced at all"; exit 1; }
+            sips -s format jpeg -s formatOptions best "$SRC" \
+              --out /tmp/legacy1024/flat.jpg >/dev/null
+            sips -z 1024 1024 /tmp/legacy1024/flat.jpg \
+              --out /tmp/legacy1024/master.jpg >/dev/null
+          fi
           ICONSET_DIR="ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
           rm -rf "$ICONSET_DIR" && mkdir -p "$ICONSET_DIR"
-          # JPEG 无 alpha 通道，中转一次即压平（背景不透明无视觉损失）
-          sips -s format jpeg -s formatOptions best "$SRC" \
-            --out /tmp/legacy1024/flat.jpg >/dev/null
-          sips -z 1024 1024 /tmp/legacy1024/flat.jpg \
-            --out /tmp/legacy1024/master.jpg >/dev/null
           sips -s format png /tmp/legacy1024/master.jpg \
             --out "$ICONSET_DIR/icon-1024.png" >/dev/null
           gen() { sips -s format png -z "$2" "$2" /tmp/legacy1024/master.jpg --out "$ICONSET_DIR/$1" >/dev/null; }
