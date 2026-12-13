@@ -69,23 +69,35 @@ jobs:
       # 注册进 Resources（与主图标同通道编译栈 rendition）。
       - name: Convert AppIconLegacy.icon SVG layers to PNG (iOS 26 SVG bug)
         run: |
+          # resvg 静态二进制：SVG→PNG 保 alpha、按 SVG 声明尺寸输出。
+          # 不可用 qlmanage：它是缩略图工具，会把 SVG 居中放到 1024x1024
+          # 白色画布上（透明填白）——白色音符渲染成白方块盖住整个图标
+          # （round L 实锤）。回退 cairosvg（pip）。
+          curl -fL --retry 3 --retry-all-errors -o /tmp/resvg.tar.gz \
+            https://github.com/linebender/resvg/releases/download/v0.45.1/resvg-macos-aarch64.tar.gz
+          mkdir -p /tmp/resvg_bin && tar -xzf /tmp/resvg.tar.gz -C /tmp/resvg_bin
+          RESVG=$(find /tmp/resvg_bin -name resvg -type f | head -1)
+          test -n "$RESVG" && echo "resvg: $RESVG"
           python3 - <<'PYEOF'
           import os, subprocess, sys
           icon = "ios/Runner/AppIconLegacy.icon"
           assets = os.path.join(icon, "Assets")
+          resvg = None
+          for line in subprocess.run(["bash", "-c", "echo $RESVG"],
+                                     capture_output=True, text=True).stdout.splitlines():
+              resvg = line
           for name in sorted(os.listdir(assets)):
               if not name.endswith(".svg"):
                   continue
               svg = os.path.join(assets, name)
               png = svg[:-4] + ".png"
-              out = subprocess.run(
-                  ["qlmanage", "-t", "-s", "1024", "-o", assets, svg],
-                  capture_output=True, text=True)
-              produced = os.path.join(assets, name + ".png")
-              if os.path.exists(produced) and os.path.getsize(produced) > 0:
-                  os.replace(produced, png)
+              if resvg:
+                  r = subprocess.run([resvg, svg, png], capture_output=True, text=True)
+                  if r.returncode != 0 or not os.path.exists(png):
+                      sys.exit(f"resvg failed for {name}: {r.stderr[:400]}")
               else:
-                  sys.exit(f"qlmanage failed for {name}: {out.stderr[:400]}")
+                  import cairosvg
+                  cairosvg.svg2png(url=svg, write_to=png)
           jpath = os.path.join(icon, "icon.json")
           with open(jpath, encoding="utf-8") as f:
               j = f.read()
