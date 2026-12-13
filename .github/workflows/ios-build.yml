@@ -92,6 +92,49 @@ jobs:
           file ios/Runner/AppIconLegacy.icon/Assets/*.png
           cat ios/Runner/AppIconLegacy.icon/icon.json
 
+          # 同名家配对（论坛 787576 已上架验证）：同名 .icon（栈，玻璃/
+          # 深色/透明渲染）+ 同名 appiconset（回退 rendition，桌面主网格
+          # 用）。actool 的 icon-stack-fallback-generation 以 appiconset
+          # 为回退数据源；桌面网格的默认外观走回退通道，只有栈会导致
+          # 默认外观空白（round C-E 同现象）。
+          pip3 install --quiet pillow
+          python3 - <<'PYEOF'
+          from PIL import Image
+          import os
+          assets = "ios/Runner/AppIconLegacy.icon/Assets"
+          bg = Image.open(os.path.join(assets, "icon_background.png")).convert("RGBA")
+          fg = Image.open(os.path.join(assets, "icon_foreground.png")).convert("RGBA")
+          # Icon Composer 自动布局：图层按画布宽适配居中（1024x1024 画布）
+          fw = 1024
+          fh = round(fg.height * fw / fg.width)
+          fg = fg.resize((fw, fh), Image.LANCZOS)
+          composed = bg.copy()
+          composed.alpha_composite(fg, (0, (1024 - fh) // 2))
+          composed = composed.convert("RGB")
+          iconset = "ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
+          os.makedirs(iconset, exist_ok=True)
+          composed.save(os.path.join(iconset, "AppIconLegacy1024.png"))
+          with open(os.path.join(iconset, "Contents.json"), "w") as f:
+              f.write("""{
+            "images" : [
+              {
+                "filename" : "AppIconLegacy1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          """)
+          print("composed fallback:", composed.size)
+          PYEOF
+          file ios/Runner/Assets.xcassets/AppIconLegacy.appiconset/AppIconLegacy1024.png
+          ls -la ios/Runner/Assets.xcassets/AppIconLegacy.appiconset
+
       # sqlite3 等 native assets hook 需从 GitHub 下载预编译库，偶发 504/超时
       # （曾两次导致构建失败），加重试兜底：每次失败后重新构建重跑 hook 下载
       - name: Build iOS standard (no codesign, 无 3D 封面)
