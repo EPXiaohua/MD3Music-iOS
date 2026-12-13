@@ -73,9 +73,10 @@ jobs:
           # 不可用 qlmanage：它是缩略图工具，会把 SVG 居中放到 1024x1024
           # 白色画布上（透明填白）——白色音符渲染成白方块盖住整个图标
           # （round L 实锤）。回退 cairosvg（pip）。
-          curl -fL --retry 3 --retry-all-errors -o /tmp/resvg.tar.gz \
-            https://github.com/linebender/resvg/releases/download/v0.45.1/resvg-macos-aarch64.tar.gz
-          mkdir -p /tmp/resvg_bin && tar -xzf /tmp/resvg.tar.gz -C /tmp/resvg_bin
+          curl -fL --retry 3 --retry-all-errors -o /tmp/resvg.zip \
+            https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-macos-aarch64.zip
+          mkdir -p /tmp/resvg_bin
+          unzip -q -o /tmp/resvg.zip -d /tmp/resvg_bin
           RESVG=$(find /tmp/resvg_bin -name resvg -type f | head -1)
           test -n "$RESVG" || { echo "::error::resvg binary not found in archive"; exit 1; }
           echo "resvg: $RESVG"
