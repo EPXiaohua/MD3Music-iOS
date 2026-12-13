@@ -56,17 +56,15 @@ jobs:
           cd kugou_api_server/rust
           ./build_ios.sh
 
-      # 备用图标机制（实证结论）：
-      # 1. actool 26.3 对带 --alternate-app-icon 的 appiconset 静默零渲染；
-      # 2. 无引用 appiconset 也被跳过；唯一有效的是
-      #    ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS=YES——
-      #    它让 actool 编出 AppIconLegacy rendition 并生成 plist 条目；
-      # 3. 但单尺寸格式产出的 rendition 为 Monochrome 灰度（内容异常），
-      #    且 iOS 26 要求备用图标为经典全尺寸格式
-      #    （20/29/40/60/76/83.5/1024 齐备，1024 必须存在）。
-      # 故本步骤经 JPEG 中转压掉 alpha（源背景不透明，无视觉损失），
-      # 以经典格式生成全部尺寸，file 命令验证色彩空间。
-      # 图标源仍是唯一图层稿 AppIconLegacy.icon，无手工静态图。
+      # 备用图标机制（round K，三方同构实证）：
+      # - 主图标 AppIcon = 单尺寸 universal 1024 appiconset，iOS 26 渲染正常
+      # - SideStore（真机验证）备用图标 = 单尺寸 1024 + INCLUDE_ALL +
+      #   plist 条目仅 CFBundleIconName，无 IconFiles、无根目录文件
+      # - masterfabric（专解 iOS 26）= ALTERNATE 构建设置 + 单尺寸 1024
+      # 本步骤据此生成：icontool 原生渲染 1024（与主图标同清晰度，
+      # actool 扁平化 120px 放大会模糊，作回退），JPEG 中转压掉 alpha，
+      # 单尺寸 universal 格式写 appiconset。图标源仍是唯一图层稿
+      # AppIconLegacy.icon，无手工静态图。
       # 注意：.icon 直接进 car 的栈 rendition 会被 actool 26.3 编坏
       # （默认外观空白），故 .icon 绝不能放进 target/Resources。
       - name: Generate AppIconLegacy appiconset from .icon
@@ -118,44 +116,21 @@ jobs:
           fi
           ICONSET_DIR="ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
           rm -rf "$ICONSET_DIR" && mkdir -p "$ICONSET_DIR"
+          # 单尺寸 universal 1024 格式——与主图标 AppIcon（iOS 26 渲染
+          # 正常）和 SideStore 备用图标完全同构。经典全尺寸格式
+          # （round H-J）内容完好仍不被 SpringBoard 解析，故弃用。
           sips -s format png /tmp/legacy1024/master.jpg \
-            --out "$ICONSET_DIR/icon-1024.png" >/dev/null
-          gen() { sips -s format png -z "$2" "$2" /tmp/legacy1024/master.jpg --out "$ICONSET_DIR/$1" >/dev/null; }
-          gen icon-20@2x.png 40
-          gen icon-20@3x.png 60
-          gen icon-29@2x.png 58
-          gen icon-29@3x.png 87
-          gen icon-40@2x.png 80
-          gen icon-40@3x.png 120
-          gen icon-60@2x.png 120
-          gen icon-60@3x.png 180
-          gen icon-20.png 20
-          gen icon-29.png 29
-          gen icon-40.png 40
-          gen icon-76@2x.png 152
-          gen icon-83.5@2x.png 167
-          file "$ICONSET_DIR/icon-1024.png"
-          file "$ICONSET_DIR/icon-60@2x.png"
+            --out "$ICONSET_DIR/AppIconLegacy1024.png" >/dev/null
+          file "$ICONSET_DIR/AppIconLegacy1024.png"
           cat > "$ICONSET_DIR/Contents.json" <<'EOF'
           {
             "images" : [
-              { "size" : "20x20", "idiom" : "iphone", "filename" : "icon-20@2x.png", "scale" : "2x" },
-              { "size" : "20x20", "idiom" : "iphone", "filename" : "icon-20@3x.png", "scale" : "3x" },
-              { "size" : "29x29", "idiom" : "iphone", "filename" : "icon-29@2x.png", "scale" : "2x" },
-              { "size" : "29x29", "idiom" : "iphone", "filename" : "icon-29@3x.png", "scale" : "3x" },
-              { "size" : "40x40", "idiom" : "iphone", "filename" : "icon-40@2x.png", "scale" : "2x" },
-              { "size" : "40x40", "idiom" : "iphone", "filename" : "icon-40@3x.png", "scale" : "3x" },
-              { "size" : "60x60", "idiom" : "iphone", "filename" : "icon-60@2x.png", "scale" : "2x" },
-              { "size" : "60x60", "idiom" : "iphone", "filename" : "icon-60@3x.png", "scale" : "3x" },
-              { "size" : "20x20", "idiom" : "ipad", "filename" : "icon-20.png", "scale" : "1x" },
-              { "size" : "20x20", "idiom" : "ipad", "filename" : "icon-20@2x.png", "scale" : "2x" },
-              { "size" : "29x29", "idiom" : "ipad", "filename" : "icon-29.png", "scale" : "1x" },
-              { "size" : "29x29", "idiom" : "ipad", "filename" : "icon-29@2x.png", "scale" : "2x" },
-              { "size" : "40x40", "idiom" : "ipad", "filename" : "icon-40.png", "scale" : "1x" },
-              { "size" : "40x40", "idiom" : "ipad", "filename" : "icon-40@2x.png", "scale" : "2x" },
-              { "size" : "76x76", "idiom" : "ipad", "filename" : "icon-76@2x.png", "scale" : "2x" },
-              { "size" : "83.5x83.5", "idiom" : "ipad", "filename" : "icon-83.5@2x.png", "scale" : "2x" },
-              { "size" : "1024x1024", "idiom" : "ios-marketing", "filename" : "icon-1024.png", "scale" : "1x" }
+              {
+                "filename" : "AppIconLegacy1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
             ],
             "info" : {
               "author" : "xcode",
@@ -189,32 +164,19 @@ jobs:
             echo "no xcresult found"
           fi
 
-      # 打包时兜底补全（幂等）：经典机制要求备用条目同时具备
-      # CFBundleIconName（car 查找）与 CFBundleIconFiles（根目录文件查找），
-      # 根目录放置 RGB PNG 文件（含 @3x 与 iPad 变体）
+      # 打包时幂等补写备用图标条目（SideStore 实证机制：条目只带
+      # CFBundleIconName 指向 car 内 rendition，无需 IconFiles 和根目录
+      # 文件——round H-J 证明加了反而可能干扰 iOS 26 解析）
       - name: Package standard unsigned ipa
         run: |
           cd build/ios/iphoneos
           PLIST="$PWD/Runner.app/Info.plist"
-          ICON_SRC="$GITHUB_WORKSPACE/ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
-          APP="$PWD/Runner.app"
-          cp "$ICON_SRC/icon-60@2x.png" "$APP/AppIconLegacy60x60@2x.png"
-          cp "$ICON_SRC/icon-60@3x.png" "$APP/AppIconLegacy60x60@3x.png"
-          cp "$ICON_SRC/icon-76@2x.png" "$APP/AppIconLegacy76x76@2x~ipad.png"
-          cp "$ICON_SRC/icon-83.5@2x.png" "$APP/AppIconLegacy83.5@2x~ipad.png"
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
-          file "$APP"/AppIconLegacy*.png
           echo "===== patched alternate icon entries (standard) ====="
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$PLIST" 2>/dev/null || true
           rm -rf Payload
@@ -355,27 +317,14 @@ jobs:
       - name: Package 3D variant unsigned ipa
         run: |
           cd build/ios/iphoneos
-          # 同上：3D 变体重建后同样补全备用图标文件与 plist 条目
+          # 同上：3D 变体重建后同样补写备用图标 plist 条目（IconName only）
           PLIST="$PWD/Runner.app/Info.plist"
-          ICON_SRC="$GITHUB_WORKSPACE/ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
-          APP="$PWD/Runner.app"
-          cp "$ICON_SRC/icon-60@2x.png" "$APP/AppIconLegacy60x60@2x.png"
-          cp "$ICON_SRC/icon-60@3x.png" "$APP/AppIconLegacy60x60@3x.png"
-          cp "$ICON_SRC/icon-76@2x.png" "$APP/AppIconLegacy76x76@2x~ipad.png"
-          cp "$ICON_SRC/icon-83.5@2x.png" "$APP/AppIconLegacy83.5@2x~ipad.png"
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy dict" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconName string AppIconLegacy" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles array" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
-          file "$APP"/AppIconLegacy*.png
           echo "===== patched alternate icon entries (3D) ====="
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$PLIST" 2>/dev/null || true
           rm -rf Payload
