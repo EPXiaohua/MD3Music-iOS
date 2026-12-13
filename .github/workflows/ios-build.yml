@@ -75,9 +75,19 @@ jobs:
           # 首选 icontool（Icon Composer 自带命令行）原生渲染 1024：
           # actool 扁平化只有 120px 小图，放大到 1024 会明显模糊；
           # icontool 直接从图层稿按目标尺寸渲染，清晰度与主图标一致
-          ICONTOOL="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/icontool"
+          ICON_APP="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app"
+          ICONTOOL=""
+          for CAND in "$ICON_APP/Contents/Executables/icontool" \
+                      "$ICON_APP/Contents/MacOS/icontool" \
+                      "$ICON_APP/Contents/Tools/icontool"; do
+            if [ -x "$CAND" ]; then ICONTOOL="$CAND"; break; fi
+          done
+          if [ -z "$ICONTOOL" ]; then
+            ICONTOOL=$(find "$ICON_APP" -iname "icontool*" -type f 2>/dev/null | head -1)
+          fi
+          echo "icontool resolved: $ICONTOOL"
           MASTER_JPG=""
-          if [ -x "$ICONTOOL" ]; then
+          if [ -n "$ICONTOOL" ] && [ -x "$ICONTOOL" ]; then
             "$ICONTOOL" ios/Runner/AppIconLegacy.icon \
               --export-preview ios Light 1024 1024 1 /tmp/legacy1024/native1024.png || true
             if [ -s /tmp/legacy1024/native1024.png ]; then
@@ -88,7 +98,7 @@ jobs:
               MASTER_JPG=/tmp/legacy1024/master.jpg
             fi
           else
-            echo "::warning::icontool not found at $ICONTOOL"
+            echo "::warning::icontool not found inside $ICON_APP"
           fi
           if [ -z "$MASTER_JPG" ]; then
             # 回退：actool 扁平化 120px 再放大（模糊但可用）
@@ -205,6 +215,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
           file "$APP"/AppIconLegacy*.png
+          echo "===== patched alternate icon entries (standard) ====="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$PLIST" 2>/dev/null || true
           rm -rf Payload
           mkdir -p Payload
           cp -R Runner.app Payload/Runner.app
@@ -364,6 +376,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:0 string AppIconLegacy60x60" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundleAlternateIcons:AppIconLegacy:CFBundleIconFiles:1 string AppIconLegacy76x76" "$PLIST" 2>/dev/null || true
           file "$APP"/AppIconLegacy*.png
+          echo "===== patched alternate icon entries (3D) ====="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$PLIST" 2>/dev/null || true
           rm -rf Payload
           mkdir -p Payload
           cp -R Runner.app Payload/Runner.app
