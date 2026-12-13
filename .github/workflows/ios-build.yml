@@ -56,90 +56,51 @@ jobs:
           cd kugou_api_server/rust
           ./build_ios.sh
 
-      # 备用图标机制（round K，三方同构实证）：
-      # - 主图标 AppIcon = 单尺寸 universal 1024 appiconset，iOS 26 渲染正常
-      # - SideStore（真机验证）备用图标 = 单尺寸 1024 + INCLUDE_ALL +
-      #   plist 条目仅 CFBundleIconName，无 IconFiles、无根目录文件
-      # - masterfabric（专解 iOS 26）= ALTERNATE 构建设置 + 单尺寸 1024
-      # 本步骤据此生成：icontool 原生渲染 1024（与主图标同清晰度，
-      # actool 扁平化 120px 放大会模糊，作回退），JPEG 中转压掉 alpha，
-      # 单尺寸 universal 格式写 appiconset。图标源仍是唯一图层稿
-      # AppIconLegacy.icon，无手工静态图。
-      # 注意：.icon 直接进 car 的栈 rendition 会被 actool 26.3 编坏
-      # （默认外观空白），故 .icon 绝不能放进 target/Resources。
-      - name: Generate AppIconLegacy appiconset from .icon
+      # 备用图标机制（round L，官方配方 + SVG bug 修复）：
+      # Unread 作者（WWDC 实验室与 Apple 工程师确认）的 iOS 26 备用图标
+      # 配方 = .icon 文件加入 Xcode project + Info.plist 条目 +
+      # Include All App Icon Assets = YES，其 32 个备用 .icon 全部可用。
+      # 关键差异：其 Feedback 报告 FB18097334 指出 SVG 图层在 iOS 26
+      # 图标管线有 bug，其图标全部使用 PNG 图层。我们的图层稿此前
+      # 正是 SVG 图层——round C-K 所有失败的最终根源（round C-E 的
+      # 栈 rendition 损坏亦源于此）。
+      # 本步骤把 .icon 的 SVG 图层原位栅格化为同尺寸 PNG 并同步改写
+      # icon.json 引用，仓库源文件保持 SVG 不变；.icon 经 pbxproj
+      # 注册进 Resources（与主图标同通道编译栈 rendition）。
+      - name: Convert AppIconLegacy.icon SVG layers to PNG (iOS 26 SVG bug)
         run: |
-          rm -rf /tmp/legacy1024 && mkdir -p /tmp/legacy1024
-          # 首选 icontool（Icon Composer 自带命令行）原生渲染 1024：
-          # actool 扁平化只有 120px 小图，放大到 1024 会明显模糊；
-          # icontool 直接从图层稿按目标尺寸渲染，清晰度与主图标一致
-          ICON_APP="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app"
-          ICONTOOL=""
-          for CAND in "$ICON_APP/Contents/Executables/icontool" \
-                      "$ICON_APP/Contents/MacOS/icontool" \
-                      "$ICON_APP/Contents/Tools/icontool"; do
-            if [ -x "$CAND" ]; then ICONTOOL="$CAND"; break; fi
-          done
-          if [ -z "$ICONTOOL" ]; then
-            ICONTOOL=$(find "$ICON_APP" -iname "icontool*" -type f 2>/dev/null | head -1)
-          fi
-          echo "icontool resolved: $ICONTOOL"
-          MASTER_JPG=""
-          if [ -n "$ICONTOOL" ] && [ -x "$ICONTOOL" ]; then
-            "$ICONTOOL" ios/Runner/AppIconLegacy.icon \
-              --export-preview ios Light 1024 1024 1 /tmp/legacy1024/native1024.png || true
-            if [ -s /tmp/legacy1024/native1024.png ]; then
-              file /tmp/legacy1024/native1024.png
-              # JPEG 无 alpha 通道，中转一次即压平（背景不透明无视觉损失）
-              sips -s format jpeg -s formatOptions best /tmp/legacy1024/native1024.png \
-                --out /tmp/legacy1024/master.jpg >/dev/null
-              MASTER_JPG=/tmp/legacy1024/master.jpg
-            fi
-          else
-            echo "::warning::icontool not found inside $ICON_APP"
-          fi
-          if [ -z "$MASTER_JPG" ]; then
-            # 回退：actool 扁平化 120px 再放大（模糊但可用）
-            xcrun actool ios/Runner/AppIconLegacy.icon \
-              --compile /tmp/legacy1024 --app-icon AppIconLegacy \
-              --platform iphoneos --minimum-deployment-target 15.0 \
-              --target-device iphone --target-device ipad \
-              --output-partial-info-plist /tmp/legacy1024/p_ios.plist 2>&1 | tail -5
-            echo "===== ios compile output ====="
-            ls -la /tmp/legacy1024
-            SRC=$(find /tmp/legacy1024 -name "*60x60@2x.png" | head -1)
-            test -n "$SRC" || { echo "::error::no legacy icon PNG produced at all"; exit 1; }
-            sips -s format jpeg -s formatOptions best "$SRC" \
-              --out /tmp/legacy1024/flat.jpg >/dev/null
-            sips -z 1024 1024 /tmp/legacy1024/flat.jpg \
-              --out /tmp/legacy1024/master.jpg >/dev/null
-          fi
-          ICONSET_DIR="ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
-          rm -rf "$ICONSET_DIR" && mkdir -p "$ICONSET_DIR"
-          # 单尺寸 universal 1024 格式——与主图标 AppIcon（iOS 26 渲染
-          # 正常）和 SideStore 备用图标完全同构。经典全尺寸格式
-          # （round H-J）内容完好仍不被 SpringBoard 解析，故弃用。
-          sips -s format png /tmp/legacy1024/master.jpg \
-            --out "$ICONSET_DIR/AppIconLegacy1024.png" >/dev/null
-          file "$ICONSET_DIR/AppIconLegacy1024.png"
-          cat > "$ICONSET_DIR/Contents.json" <<'EOF'
-          {
-            "images" : [
-              {
-                "filename" : "AppIconLegacy1024.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
-              }
-            ],
-            "info" : {
-              "author" : "xcode",
-              "version" : 1
-            }
-          }
-          EOF
-          echo "===== generated appiconset ====="
-          ls -la "$ICONSET_DIR"
+          python3 - <<'PYEOF'
+          import os, subprocess, sys
+          icon = "ios/Runner/AppIconLegacy.icon"
+          assets = os.path.join(icon, "Assets")
+          for name in sorted(os.listdir(assets)):
+              if not name.endswith(".svg"):
+                  continue
+              svg = os.path.join(assets, name)
+              png = svg[:-4] + ".png"
+              out = subprocess.run(
+                  ["qlmanage", "-t", "-s", "1024", "-o", assets, svg],
+                  capture_output=True, text=True)
+              produced = os.path.join(assets, name + ".png")
+              if os.path.exists(produced) and os.path.getsize(produced) > 0:
+                  os.replace(produced, png)
+              else:
+                  sys.exit(f"qlmanage failed for {name}: {out.stderr[:400]}")
+          jpath = os.path.join(icon, "icon.json")
+          with open(jpath, encoding="utf-8") as f:
+              j = f.read()
+          j = j.replace(".svg", ".png")
+          with open(jpath, "w", encoding="utf-8") as f:
+              f.write(j)
+          for name in os.listdir(assets):
+              if name.endswith(".svg"):
+                  os.remove(os.path.join(assets, name))
+          print("converted:", sorted(os.listdir(assets)))
+          PYEOF
+          echo "===== converted icon assets ====="
+          ls -la ios/Runner/AppIconLegacy.icon/Assets
+          file ios/Runner/AppIconLegacy.icon/Assets/*.png
+          cat ios/Runner/AppIconLegacy.icon/icon.json
 
       # sqlite3 等 native assets hook 需从 GitHub 下载预编译库，偶发 504/超时
       # （曾两次导致构建失败），加重试兜底：每次失败后重新构建重跑 hook 下载
