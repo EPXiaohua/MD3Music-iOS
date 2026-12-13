@@ -97,7 +97,7 @@ jobs:
           # 用）。actool 的 icon-stack-fallback-generation 以 appiconset
           # 为回退数据源；桌面网格的默认外观走回退通道，只有栈会导致
           # 默认外观空白（round C-E 同现象）。
-          pip3 install --quiet pillow
+          pip3 install --quiet --break-system-packages pillow
           python3 - <<'PYEOF'
           from PIL import Image
           import os
