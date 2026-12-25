@@ -326,10 +326,10 @@ void main() {
     await teardown(tester, controller);
   });
 
-  testWidgets('修复方案验证：页面中央命中板接管后，中央点击切换显隐', (tester) async {
+  testWidgets('修复方案验证：点击板接管后，播放/暂停态点击都只切换显隐', (tester) async {
     // 页面侧结构与 mv_player_page.dart _buildVideoStack 一致：
-    // Stack[Chewie, 中央命中板(180x72, opaque)]，点击逻辑与 _onCenterPlateTap 同口径。
-    VideoPlayerController? controllerRef;
+    // Stack[Chewie, 全区域点击板]，点击逻辑与 _toggleOverlayControls 同口径
+    // （与播放状态无关，绝不顺带恢复播放）。
     PlayerNotifier? plateNotifier;
     Timer? pageHideTimer;
     void showOverlay(PlayerNotifier n) {
@@ -340,14 +340,14 @@ void main() {
       });
     }
 
-    void onCenterPlateTap() {
+    void onPlateTap() {
       final n = plateNotifier;
       if (n == null) return;
-      if (controllerRef!.value.isPlaying) {
-        n.hideStuff ? showOverlay(n) : n.hideStuff = true;
-      } else {
-        controllerRef.play();
+      if (n.hideStuff) {
         showOverlay(n);
+      } else {
+        pageHideTimer?.cancel();
+        n.hideStuff = true;
       }
     }
 
@@ -355,34 +355,44 @@ void main() {
       tester,
       showPlayButton: false,
       stackChild: Positioned.fill(
-        child: Center(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onCenterPlateTap,
-            child: const SizedBox(width: 180, height: 72),
-          ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPlateTap,
         ),
       ),
     );
-    controllerRef = controller;
     plateNotifier = notifier;
     await tester.pump(const Duration(milliseconds: 300));
 
     final videoCenter = tester.getCenter(find.byType(Chewie));
-    // 播放中、控件可见：中央点击 → 隐藏（不再被隐形圆钮拦截成暂停）。
+    // 播放中、控件可见：点击 → 隐藏（不被隐形圆钮拦截成暂停）。
     await tester.tapAt(videoCenter);
     await tester.pump(const Duration(milliseconds: 100));
     expect(controller.value.isPlaying, isTrue, reason: '不应被拦截成暂停');
-    expect(notifier.hideStuff, isTrue, reason: '中央点击应隐藏控件');
+    expect(notifier.hideStuff, isTrue, reason: '点击应隐藏控件');
 
-    // 隐藏态：中央点击 → 唤出控件。
+    // 隐藏态：点击 → 唤出控件。
     await tester.tapAt(videoCenter);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(notifier.hideStuff, isFalse, reason: '隐藏态中央点击应唤出控件');
+    expect(notifier.hideStuff, isFalse, reason: '隐藏态点击应唤出控件');
 
     // 唤出后 3s 自动隐藏（页面计时器口径）。
     await tester.pump(const Duration(seconds: 4));
     expect(notifier.hideStuff, isTrue, reason: '唤出后 3s 应自动隐藏');
+
+    // 暂停态：先暂停，再点击 → 只隐藏控件，绝不恢复播放（用户核心诉求）。
+    await tester.tapAt(videoCenter);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(notifier.hideStuff, isFalse, reason: '隐藏态点击应唤出控件');
+    controller.pause();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.value.isPlaying, isFalse, reason: '前置：已暂停');
+
+    await tester.tapAt(videoCenter);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.value.isPlaying, isFalse,
+        reason: '暂停态点击只隐藏控件，不得恢复播放');
+    expect(notifier.hideStuff, isTrue, reason: '暂停态点击应隐藏控件');
 
     pageHideTimer?.cancel();
     await teardown(tester, controller);

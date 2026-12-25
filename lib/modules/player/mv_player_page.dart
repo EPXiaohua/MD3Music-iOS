@@ -167,9 +167,6 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
   );
   final FocusNode _tvPipBtnFocus = FocusNode(debugLabel: 'tv/mv-btn-pip');
   final FocusNode _tvMuteBtnFocus = FocusNode(debugLabel: 'tv/mv-btn-mute');
-  final FocusNode _tvPlayPauseBtnFocus = FocusNode(
-    debugLabel: 'tv/mv-btn-playpause',
-  );
 
   /// 静音前的音量（取消静音时恢复用，对齐 chewie 底栏静音键的口径）。
   double _volumeBeforeMute = 1.0;
@@ -290,7 +287,6 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     _tvFullscreenBtnFocus.dispose();
     _tvPipBtnFocus.dispose();
     _tvMuteBtnFocus.dispose();
-    _tvPlayPauseBtnFocus.dispose();
     _overlayHideTimer?.cancel();
     _chewieController?.dispose();
     _controller?.dispose();
@@ -690,7 +686,7 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
         // opacity 0，隐形圆钮仍会拦截中央点击变成暂停/播放循环 —— 控件
         // 永不隐藏的根因，见 test/mv_chewie_tap_toggle_test.dart 取证）。
         // 命中死区由页面中央命中板 neutralize（见 _buildVideoStack），
-        // 播放/暂停改由右上角按钮组承担（见 _buildPlayPauseButton）。
+        // 中央播放/暂停改由页面中央按钮承担（见 _buildCenterPlayPause）。
         showPlayButton: false,
         showOptions: false,
         // 关闭 Chewie 内置全屏：它会把播放器 push 进**独立路由**，
@@ -1068,6 +1064,14 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
                 onControllerCreated: (c) => _danmakuController = c,
               ),
             ),
+          // 视频点击板：全区域接管 chewie 命中区，统一「点击切换控件显隐」。
+          // chewie 自身点击语义不可配置：暂停态点击会直接恢复播放、中央
+          // 隐形圆钮是显隐死区（取证见 test/mv_chewie_tap_toggle_test.dart）。
+          if (!kTvBuild && _chewieController != null) _buildTapPlate(),
+          // 中央播放/暂停按钮：chewie 中央圆钮已隐藏（showPlayButton:false）
+          // 且被点击板覆盖，播放控制在页面层重建 —— 仅控件可见时出现。
+          if (!kTvBuild && _chewieController != null && _controller != null)
+            _buildCenterPlayPause(),
           // 右上角按钮组：弹幕开关 / 全屏 / （非全屏时）画中画
           if (_chewieController != null)
             ListenableBuilder(
@@ -1095,8 +1099,6 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
                     right: 12,
                     child: Row(
                       children: [
-                        _buildPlayPauseButton(),
-                        const SizedBox(width: 8),
                         _buildDanmakuToggleButton(),
                         const SizedBox(width: 8),
                         _buildFullscreenButton(fullscreen: _isFullscreen.value),
@@ -1114,15 +1116,13 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
                   top: 12,
                   right: 12,
                   child: IgnorePointer(
-                    // 控件隐藏时同步放行手势，避免按钮区域挡住视频的播放/暂停点击
+                    // 控件隐藏时同步放行手势，避免按钮区域挡住视频的点击
                     ignoring: hidden,
                     child: AnimatedOpacity(
                       opacity: hidden ? 0 : 1,
                       duration: const Duration(milliseconds: 250),
                       child: Row(
                         children: [
-                          _buildPlayPauseButton(),
-                          const SizedBox(width: 8),
                           _buildDanmakuToggleButton(),
                           const SizedBox(width: 8),
                           _buildFullscreenButton(
@@ -1167,53 +1167,106 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
                 );
               },
             ),
-          // 中央命中板：盖住 chewie 隐形中央圆钮（replay_10/播放暂停/
-          // forward_10）的命中死区 —— 它们常驻树中（即便 showPlayButton:
-          // false 也只是 opacity 0），点中即变成暂停/播放循环且控件永不
-          // 隐藏（取证见 test/mv_chewie_tap_toggle_test.dart）。板统一为
-          // 「点击切换显隐」，尺寸略大于三圆钮行（~162x56）。
-          // 仅非 TV：TV 用遥控焦点导航，无触摸点击。
-          if (!kTvBuild && _chewieController != null)
-            Positioned.fill(
-              child: Center(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _onCenterPlateTap,
-                  child: const SizedBox(width: 180, height: 72),
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
 
-  /// 中央命中板点击：统一「点击切换控件显隐」。
+  /// 视频点击板：全区域接管 chewie 命中区，统一「点击切换控件显隐」。
   ///
-  /// chewie 隐形中央圆钮（replay_10/播放暂停/forward_10）常驻视频中央，
-  /// 点中即变成暂停/播放循环且控件永不隐藏（取证见
-  /// test/mv_chewie_tap_toggle_test.dart）。命中板盖住该区域拦截点击：
-  /// - 播放中：与视频其余区域同口径 —— 切换显隐；
-  /// - 已暂停：恢复播放（对齐原中央圆钮语义）并唤出控件。
-  void _onCenterPlateTap() {
-    final notifier = _playerNotifier;
-    final controller = _controller;
-    if (notifier == null || controller == null || !controller.value.isInitialized) {
-      return;
-    }
-    if (controller.value.isPlaying) {
-      if (notifier.hideStuff) {
-        _showOverlayControls();
-      } else {
-        _hideOverlayControls();
-      }
-    } else {
-      _tvVideoPlay();
+  /// chewie 自身的点击语义不可配置（取证见 test/mv_chewie_tap_toggle_test.dart）：
+  /// - 播放中点击可正常切换显隐，但**暂停态点击会直接恢复播放**（hit area
+  ///   paused 分支硬编码）；
+  /// - 中央三个隐形圆钮（replay_10/播放暂停/forward_10）是显隐死区。
+  /// 页面全区域拦截后两者一并消除：播放/暂停态一视同仁，点击只切换显隐，
+  /// 绝不顺带恢复播放；播放/暂停由中央按钮（[_buildCenterPlayPause]）承担。
+  ///
+  /// 让出区域：
+  /// - 控件可见时让出 chewie 底栏（进度条拖动可用）——按 chewie 表面几何
+  ///   计算（chewie 表面按屏幕宽高比居中，存在黑边，不能直接用页面 Stack 底部）；
+  /// - 控件隐藏时全区域接管（chewie 的 AbsorbPointer 会吸收底栏点击，
+  ///   不绕过的话「隐藏态点底栏区域无法唤出控件」）。
+  Widget _buildTapPlate() {
+    return ListenableBuilder(
+      listenable: _controlsHidden,
+      builder: (context, _) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final sw = constraints.maxWidth;
+            final sh = constraints.maxHeight;
+            // 控件隐藏：单块全区域板（点击 → 唤出）。
+            if (_controlsHidden.value) {
+              return _plateBand(0, 0, sw, sh);
+            }
+            // 控件可见：让出 chewie 底栏。chewie 表面 = 按屏幕宽高比
+            // （calculateAspectRatio 口径）在页面 Stack 内居中。
+            final size = MediaQuery.sizeOf(context);
+            final ratio = size.width > size.height
+                ? size.width / size.height
+                : size.height / size.width;
+            double surfaceW;
+            double surfaceH;
+            if (sw / sh > ratio) {
+              surfaceH = sh;
+              surfaceW = sh * ratio;
+            } else {
+              surfaceW = sw;
+              surfaceH = sw / ratio;
+            }
+            final surfaceLeft = (sw - surfaceW) / 2;
+            final surfaceTop = (sh - surfaceH) / 2;
+            // chewie 底栏总高：barHeight(72) + padding(10)（全屏/非全屏同）。
+            const barTotal = 82.0;
+            final stripTop = (surfaceTop + surfaceH - barTotal).clamp(0.0, sh);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // 底栏以上：全宽板
+                if (stripTop > 0) _plateBand(0, 0, sw, stripTop),
+                // 底栏高度内、表面黑边左右侧（竖屏无；横屏分栏有）
+                if (surfaceLeft > 0)
+                  _plateBand(0, stripTop, surfaceLeft, sh - stripTop),
+                if (surfaceLeft + surfaceW < sw)
+                  _plateBand(
+                    surfaceLeft + surfaceW,
+                    stripTop,
+                    sw - surfaceLeft - surfaceW,
+                    sh - stripTop,
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// 点击板的一块矩形拦截区（透明、opaque、点击 → 切换显隐）。
+  Widget _plateBand(double left, double top, double width, double height) {
+    if (width <= 0 || height <= 0) return const SizedBox.shrink();
+    return Positioned(
+      left: left,
+      top: top,
+      width: width,
+      height: height,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleOverlayControls,
+      ),
+    );
+  }
+
+  /// 点击板统一入口：切换控件显隐（与播放状态无关，绝不顺带播放/暂停）。
+  void _toggleOverlayControls() {
+    if (_playerNotifier == null) return;
+    if (_controlsHidden.value) {
       _showOverlayControls();
+    } else {
+      _hideOverlayControls();
     }
   }
 
-  /// 唤出控件（中央命中板专用）：直写 chewie 内部 hideStuff + 页面自管
+  /// 唤出控件（点击板专用）：直写 chewie 内部 hideStuff + 页面自管
   /// 3s 自动隐藏（口径对齐 chewie 默认 hideControlsTimer）。
   void _showOverlayControls() {
     _overlayHideTimer?.cancel();
@@ -1535,8 +1588,7 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
       if (primary == _tvDanmakuBtnFocus ||
           primary == _tvFullscreenBtnFocus ||
           primary == _tvPipBtnFocus ||
-          primary == _tvMuteBtnFocus ||
-          primary == _tvPlayPauseBtnFocus) {
+          primary == _tvMuteBtnFocus) {
         return; // 焦点仍在组内（按钮间移动），保持唤出
       }
       setState(() => _tvButtonsVisible = false);
@@ -1591,34 +1643,43 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     }
   }
 
-  /// 播放/暂停按钮：中央圆钮被命中板接管显隐切换后，播放控制移到这里。
-  /// 图标随播放状态实时变化（监听控制器）。
-  Widget _buildPlayPauseButton() {
+  /// 中央播放/暂停按钮：chewie 中央圆钮已隐藏（showPlayButton:false）且
+  /// 被点击板覆盖，播放控制在页面层重建 —— 仅控件可见时出现（隐藏时整块
+  /// 让位给点击板）。图标随播放状态实时变化（监听控制器）。
+  Widget _buildCenterPlayPause() {
     final controller = _controller!;
-    return _tvOverlayButton(
-      debugLabel: 'tv/mv-btn-playpause',
-      focusNode: _tvPlayPauseBtnFocus,
-      onSelect: _tvTogglePlayPause,
-      child: ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) {
-          final isPlaying = controller.value.isPlaying;
-          return Material(
-            color: Colors.black.withValues(alpha: 0.6),
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: IconButton(
-              icon: Icon(
-                isPlaying ? Icons.pause : Icons.play_arrow,
-                color: Colors.white,
-                size: 20,
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, _controlsHidden]),
+      builder: (context, _) {
+        // 控件隐藏时让位（点击板全区域接管，点一下先唤出控件）。
+        if (_controlsHidden.value) return const SizedBox.shrink();
+        final isPlaying = controller.value.isPlaying;
+        return Positioned.fill(
+          child: Center(
+            child: Material(
+              color: Colors.black.withValues(alpha: 0.6),
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: IconButton(
+                iconSize: 28,
+                padding: const EdgeInsets.all(10),
+                icon: Icon(
+                  isPlaying ? Icons.pause : Icons.play_arrow,
+                  color: Colors.white,
+                ),
+                tooltip: isPlaying ? '暂停' : '播放',
+                onPressed: () {
+                  if (controller.value.isPlaying) {
+                    controller.pause();
+                  } else {
+                    _tvVideoPlay();
+                  }
+                },
               ),
-              tooltip: isPlaying ? '暂停' : '播放',
-              onPressed: _tvTogglePlayPause,
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
