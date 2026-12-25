@@ -5,14 +5,14 @@
 <img src="assets/images/app_icon.png" width="128" alt="MD3Music 应用图标" />
 
 <p><strong>A modern Material 3 music player built with Flutter &amp; Rust.</strong><br />
-支持 Android、Windows 与 Android TV 的 Material 3 / Apple Music 风格音乐播放器。</p>
+支持 Android、Windows、Android TV 与 iOS 的 Material 3 / Apple Music 风格音乐播放器。</p>
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.0+-02569B?logo=flutter)](https://flutter.dev)
-[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20TV-green)](https://github.com/zzyoxml/md3Music/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20TV%20%7C%20iOS-green)](https://github.com/zzyoxml/md3Music/releases)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 
 <p>
-  <a href="https://github.com/zzyoxml/md3Music/releases">下载最新版</a> ·
+  <a href="https://github.com/EPXiaohua/MD3Music-iOS/releases/latest">下载最新版</a> ·
   <a href="#-功能特性">功能特性</a> ·
   <a href="#-快速开始">构建指南</a> ·
   <a href="MCP_GUIDE.md">AI 代理接入</a> ·
@@ -75,6 +75,22 @@ MD3Music 是一款基于酷狗音乐 API 的 Flutter 音乐播放器，内置嵌
 - **车机模式** — 自适应播放面板、左右停靠与底部 dock 避让
 - **电视端** — 遥控器焦点导航、播放/歌词/评论交互及播放队列操作
 - **AI 代理** — 内置 [MCP 接入](MCP_GUIDE.md)，支持搜索、播放控制与歌词查询，提供只读模式及写操作确认；默认关闭，支持 HTTP / stdio 桥接
+- **iOS** — iPhone/iPad 原生适配：MV 画中画（手动按钮 + 播放中按 Home 自动进入）、iOS 26 液态玻璃图标栈与备用图标切换、锁屏/控制中心 Now Playing 与收藏按钮、桌面小组件（2×2 全封面 / 4×2 私人 FM）、USB 独占、均衡器、音乐节奏震动、3D 封面（3D 版）
+
+## 📱 iOS 版说明
+
+本仓库在上游基础上提供 **iOS 移植版**，CI 每次发版自动构建**未签名 IPA**，下载后自行签名安装（推荐 [iloader](https://github.com/nab138/iloader)，免费 Apple ID 签名即可）：
+
+- `MD3Music-unsigned.ipa` — 标准版（无 3D 封面，推荐）
+- `MD3Music-3D-unsigned.ipa` — 3D 封面版（内置 Depth Anything V2 + MI-GAN 模型，包体约 +40MB）
+
+> 签名与小组件兼容说明：App Group 兼容目前仅支持 [iloader](https://github.com/nab138/iloader)（电脑签）；SideStore/AltStore 手机签后小组件显示「无法加载」是其签名流程丢弃 App Group 权限所致，主应用功能不受影响。
+
+### 已知问题
+
+- 音乐频谱响应延迟：淡入淡出切歌到下一首时、伴唱切回时，频谱要过一会才响应，其余场景正常
+- 本地 API 服务运行过久后会挂掉（端口变为 0）：在 **设置 → 缓存与数据 → 本地服务重启** 恢复，无需重启 App
+- 切歌无声 / 上一首残留概率性仍可复现，持续排查中
 
 ***
 
@@ -119,6 +135,8 @@ MD3Music 是一款基于酷狗音乐 API 的 Flutter 音乐播放器，内置嵌
 - `md3music-windows-<版本>.zip`：Windows 便携版
 
 例如 v6.0.5 的以上 5 个产物可在[最新 Release](https://github.com/zzyoxml/md3Music/releases/latest)下载。注意：一键入口 `scripts/md3.ps1` 不在公开树；公开树仅保留 `scripts/tasks/android.ps1`、`scripts/tasks/windows.ps1` 和 `scripts/tools/mcp_stdio_bridge.py`。
+
+**iOS 仓库（本仓库）CI**：推送 `v*` 标签自动构建并发布 Release，产物为 2 个未签名 IPA（标准版 + 3D 封面版）；推送 main 仅构建 artifact，从 Actions 运行页下载。CI 同时负责把备用图标的 SVG 图层栅格化为 PNG（绕过 iOS 26 actool 的 SVG 图层 bug）并构建嵌入式 Rust 服务器静态库。
 
 ***
 
@@ -415,6 +433,10 @@ A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定）�
 
 **Q: 切歌提示只能看MV**
 A: 登录过期或者没有登录
+
+**Q: iOS 怎么安装？**
+
+A: 从[本仓库 Releases](https://github.com/EPXiaohua/MD3Music-iOS/releases/latest) 下载未签名 IPA，用 [iloader](https://github.com/nab138/iloader)（推荐，电脑签，免费 Apple ID 即可）等工具签名后安装。详见上方「iOS 版说明」。
 
 <a id="sponsor"></a>
 
