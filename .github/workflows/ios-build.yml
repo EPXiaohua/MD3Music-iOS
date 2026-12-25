@@ -84,36 +84,15 @@ jobs:
             png="${svg%.svg}.png"
             "$RESVG" "$svg" "$png" || { echo "::error::resvg failed for $svg"; exit 1; }
           done
-          # 备用图标 = SideStore 同款配方：经典 appiconset 单尺寸 1024
-          # universal、RGB 无 alpha（actool 对带 alpha 的备用集静默丢
-          # rendition——round G 实锤）。无 ALTERNATE 设置、无 plist 补写、
-          # 无根文件：INCLUDE_ALL=YES 让 actool 自动把非主图标集登记为
-          # CFBundleAlternateIcons（SideStore 源码验证）。
-          pip3 install --quiet --break-system-packages pillow
-          python3 - <<'PYEOF'
-          from PIL import Image
-          import os, json
-          assets = "ios/Runner/AppIconLegacy.icon/Assets"
-          bg = Image.open(os.path.join(assets, "icon_background.png")).convert("RGBA")
-          fg = Image.open(os.path.join(assets, "icon_foreground.png")).convert("RGBA")
-          # Icon Composer 自动布局：图层按画布宽适配居中（1024x1024 画布）
-          fw = 1024
-          fh = round(fg.height * fw / fg.width)
-          fg = fg.resize((fw, fh), Image.LANCZOS)
-          composed = bg.copy()
-          composed.alpha_composite(fg, (0, (1024 - fh) // 2))
-          composed = composed.convert("RGB")
-          iconset = "ios/Runner/Assets.xcassets/AppIconLegacy.appiconset"
-          os.makedirs(iconset, exist_ok=True)
-          composed.save(os.path.join(iconset, "AppIconLegacy.png"))
-          with open(os.path.join(iconset, "Contents.json"), "w") as f:
-              json.dump({"images": [{"filename": "AppIconLegacy.png",
-                                     "idiom": "universal", "platform": "ios",
-                                     "size": "1024x1024"}],
-                         "info": {"author": "xcode", "version": 1}}, f, indent=2)
-          print("composed:", composed.size)
-          PYEOF
-          file ios/Runner/Assets.xcassets/AppIconLegacy.appiconset/AppIconLegacy.png
+          # 备用图标 = 玻璃栈方案（round N 状态）：.icon（PNG 图层）进
+          # Resources + ALTERNATE_APPICON_NAMES + INCLUDE_ALL=YES，栈由
+          # 系统渲染（Liquid Glass + 深色/透明/染色变体）。icon.json
+          # 引用 .svg → .png，移除 SVG 源（仓库保持 SVG 不变）
+          sed -i '' 's/\.svg/\.png/g' ios/Runner/AppIconLegacy.icon/icon.json
+          rm -f ios/Runner/AppIconLegacy.icon/Assets/*.svg
+          echo "===== converted icon assets ====="
+          ls -la ios/Runner/AppIconLegacy.icon/Assets
+          file ios/Runner/AppIconLegacy.icon/Assets/*.png
       # sqlite3 等 native assets hook 需从 GitHub 下载预编译库，偶发 504/超时
       # （曾两次导致构建失败），加重试兜底：每次失败后重新构建重跑 hook 下载
       - name: Build iOS standard (no codesign, 无 3D 封面)
