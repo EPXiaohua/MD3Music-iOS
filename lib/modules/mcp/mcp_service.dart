@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'mcp_confirmation.dart';
 import 'mcp_http_server.dart';
@@ -129,6 +130,17 @@ class McpService extends ChangeNotifier {
     await start();
   }
 
+  /// MCP describe 版本号：取 pubspec version（PackageInfo），失败时兜底常量。
+  Future<String> _resolveServerVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (info.version.isNotEmpty) return info.version;
+    } catch (_) {
+      // 平台插件不可用（测试/极早期启动）时走兜底
+    }
+    return '6.4.1';
+  }
+
   Future<void> start() async {
     if (_status == McpStatus.running || _status == McpStatus.starting) return;
     final settings = _settings ?? await _store.load();
@@ -156,9 +168,11 @@ class McpService extends ChangeNotifier {
       // 而不是拒绝执行。确认弹窗 UI 由 app.dart 的宿主组件承担。
       registry.confirmations = _confirmations;
       registry.confirmationEnabled = settings.requireConfirm;
+      // 服务版本号跟随 pubspec version（与发版 tag、App 内更新检测同源），
+      // 不再硬编码——之前 MCP describe 返回的还是 5.7.0。
       final dispatcher = McpDispatcher(
         serverName: 'MD3Music',
-        serverVersion: '5.7.0',
+        serverVersion: await _resolveServerVersion(),
         tools: registry,
         instructions: 'MD3Music 播放器控制接口。先调用 md3_search_songs 获取 hash，'
             '再用 md3_play_song 播放；读状态用 md3_get_player_state。',
