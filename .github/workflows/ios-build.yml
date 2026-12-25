@@ -67,7 +67,7 @@ jobs:
       # 本步骤把 .icon 的 SVG 图层原位栅格化为同尺寸 PNG 并同步改写
       # icon.json 引用，仓库源文件保持 SVG 不变；.icon 经 pbxproj
       # 注册进 Resources（与主图标同通道编译栈 rendition）。
-      - name: Convert AppIconLegacy.icon SVG layers to PNG (iOS 26 SVG bug)
+      - name: Convert AppIconLegacy2.icon SVG layers to PNG (iOS 26 SVG bug)
         run: |
           # resvg 静态二进制：SVG→PNG 保 alpha、按 SVG 声明尺寸输出。
           # 不可用 qlmanage：它是缩略图工具，会把 SVG 居中放到 1024x1024
@@ -80,7 +80,7 @@ jobs:
           RESVG=$(find /tmp/resvg_bin -name resvg -type f | head -1)
           test -n "$RESVG" || { echo "::error::resvg binary not found in archive"; exit 1; }
           echo "resvg: $RESVG"
-          for svg in ios/Runner/AppIconLegacy.icon/Assets/*.svg; do
+          for svg in ios/Runner/AppIconLegacy2.icon/Assets/*.svg; do
             png="${svg%.svg}.png"
             "$RESVG" "$svg" "$png" || { echo "::error::resvg failed for $svg"; exit 1; }
           done
@@ -88,11 +88,11 @@ jobs:
           # Resources + ALTERNATE_APPICON_NAMES + INCLUDE_ALL=YES，栈由
           # 系统渲染（Liquid Glass + 深色/透明/染色变体）。icon.json
           # 引用 .svg → .png，移除 SVG 源（仓库保持 SVG 不变）
-          sed -i '' 's/\.svg/\.png/g' ios/Runner/AppIconLegacy.icon/icon.json
-          rm -f ios/Runner/AppIconLegacy.icon/Assets/*.svg
+          sed -i '' 's/\.svg/\.png/g' ios/Runner/AppIconLegacy2.icon/icon.json
+          rm -f ios/Runner/AppIconLegacy2.icon/Assets/*.svg
           echo "===== converted icon assets ====="
-          ls -la ios/Runner/AppIconLegacy.icon/Assets
-          file ios/Runner/AppIconLegacy.icon/Assets/*.png
+          ls -la ios/Runner/AppIconLegacy2.icon/Assets
+          file ios/Runner/AppIconLegacy2.icon/Assets/*.png
       # sqlite3 等 native assets hook 需从 GitHub 下载预编译库，偶发 504/超时
       # （曾两次导致构建失败），加重试兜底：每次失败后重新构建重跑 hook 下载
       - name: Build iOS standard (no codesign, 无 3D 封面)
@@ -128,7 +128,7 @@ jobs:
           cp -R Runner.app Payload/Runner.app
           zip -qry ../MD3Music-unsigned.ipa Payload
 
-      # 备用图标（AppIconLegacy.icon）排查：actool 带 --alternate-app-icon
+      # 备用图标（AppIconLegacy2.icon）排查：actool 带 --alternate-app-icon
       # 却始终无产物、真机切换显示空白。本步骤总是运行，直接给出四项铁证：
       # 最终 Info.plist 的 CFBundleIcons 段、Assets.car 内的图标清单、
       # bundle 根目录的图标文件、actool 中间产物 plist。

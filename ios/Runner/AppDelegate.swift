@@ -101,7 +101,7 @@ import AVKit
         switch call.method {
         case "setLegacyIcon":
           let legacy = (call.arguments as? Bool) == true
-          let target = legacy ? "AppIconLegacy" : nil
+          let target = legacy ? "AppIconLegacy2" : nil
           if UIApplication.shared.alternateIconName == target {
             result(true)
             return
@@ -114,12 +114,12 @@ import AVKit
                 message: error.localizedDescription,
                 details: nil))
             } else {
-              NSLog("[MD3Music] alternate icon switched to \(legacy ? "AppIconLegacy" : "primary")")
+              NSLog("[MD3Music] alternate icon switched to \(legacy ? "AppIconLegacy2" : "primary")")
               result(true)
             }
           }
         case "getLegacyIcon":
-          result(UIApplication.shared.alternateIconName == "AppIconLegacy")
+          result(UIApplication.shared.alternateIconName == "AppIconLegacy2")
         default:
           result(FlutterMethodNotImplemented)
         }
