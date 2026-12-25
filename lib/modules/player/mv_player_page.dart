@@ -9,6 +9,7 @@ import 'package:chewie/chewie.dart';
 import 'package:chewie/src/notifiers/player_notifier.dart';
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:provider/provider.dart';
@@ -1181,78 +1182,29 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
   /// 页面全区域拦截后两者一并消除：播放/暂停态一视同仁，点击只切换显隐，
   /// 绝不顺带恢复播放；播放/暂停由中央按钮（[_buildCenterPlayPause]）承担。
   ///
-  /// 让出区域：
-  /// - 控件可见时让出 chewie 底栏（进度条拖动可用）——按 chewie 表面几何
-  ///   计算（chewie 表面按屏幕宽高比居中，存在黑边，不能直接用页面 Stack 底部）；
-  /// - 控件隐藏时全区域接管（chewie 的 AbsorbPointer 会吸收底栏点击，
-  ///   不绕过的话「隐藏态点底栏区域无法唤出控件」）。
+  /// 让出区域：控件可见时让出 chewie 底栏（进度条拖动可用），控件隐藏时
+  /// 全区域接管（chewie 的 AbsorbPointer 会吸收底栏点击，不绕过的话
+  /// 「隐藏态点底栏区域无法唤出控件」）。
+  ///
+  /// 实现说明：命中让出放在自定义 RenderBox 的 `hitTest`（返回 false 即
+  /// 穿透给下层 chewie），几何参数在 **build 阶段**读 MediaQuery 后传入。
+  /// 严禁把 MediaQuery 依赖放进 LayoutBuilder 布局回调——进页后状态栏
+  /// 隐藏等会让 MediaQuery 连续变化，布局期依赖会在 iOS 真机上造成主线程
+  /// 死循环卡死（#335 版本实测）。
   Widget _buildTapPlate() {
+    final size = MediaQuery.sizeOf(context);
+    final ratio = size.width > size.height
+        ? size.width / size.height
+        : size.height / size.width;
     return ListenableBuilder(
       listenable: _controlsHidden,
       builder: (context, _) {
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final sw = constraints.maxWidth;
-            final sh = constraints.maxHeight;
-            // 控件隐藏：单块全区域板（点击 → 唤出）。
-            if (_controlsHidden.value) {
-              return _plateBand(0, 0, sw, sh);
-            }
-            // 控件可见：让出 chewie 底栏。chewie 表面 = 按屏幕宽高比
-            // （calculateAspectRatio 口径）在页面 Stack 内居中。
-            final size = MediaQuery.sizeOf(context);
-            final ratio = size.width > size.height
-                ? size.width / size.height
-                : size.height / size.width;
-            double surfaceW;
-            double surfaceH;
-            if (sw / sh > ratio) {
-              surfaceH = sh;
-              surfaceW = sh * ratio;
-            } else {
-              surfaceW = sw;
-              surfaceH = sw / ratio;
-            }
-            final surfaceLeft = (sw - surfaceW) / 2;
-            final surfaceTop = (sh - surfaceH) / 2;
-            // chewie 底栏总高：barHeight(72) + padding(10)（全屏/非全屏同）。
-            const barTotal = 82.0;
-            final stripTop = (surfaceTop + surfaceH - barTotal).clamp(0.0, sh);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // 底栏以上：全宽板
-                if (stripTop > 0) _plateBand(0, 0, sw, stripTop),
-                // 底栏高度内、表面黑边左右侧（竖屏无；横屏分栏有）
-                if (surfaceLeft > 0)
-                  _plateBand(0, stripTop, surfaceLeft, sh - stripTop),
-                if (surfaceLeft + surfaceW < sw)
-                  _plateBand(
-                    surfaceLeft + surfaceW,
-                    stripTop,
-                    sw - surfaceLeft - surfaceW,
-                    sh - stripTop,
-                  ),
-              ],
-            );
-          },
+        return _MvTapPlateGate(
+          hidden: _controlsHidden.value,
+          screenRatio: ratio,
+          onTap: _toggleOverlayControls,
         );
       },
-    );
-  }
-
-  /// 点击板的一块矩形拦截区（透明、opaque、点击 → 切换显隐）。
-  Widget _plateBand(double left, double top, double width, double height) {
-    if (width <= 0 || height <= 0) return const SizedBox.shrink();
-    return Positioned(
-      left: left,
-      top: top,
-      width: width,
-      height: height,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggleOverlayControls,
-      ),
     );
   }
 
@@ -1900,3 +1852,101 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     return '$m:$s';
   }
 }
+
+/// MV 点击板命中门（见 [_MvPlayerPageState._buildTapPlate]）。
+///
+/// 语义：命中点落在「让出区」（chewie 底栏，控件可见时）→ `hitTest` 返回
+/// false，事件穿透给下层 chewie（进度条拖动照常）；其余区域命中并由内部
+/// GestureDetector 接管（Stack 命中测试首个 true 即停止，chewie 不会收到）。
+///
+/// 几何参数（屏幕宽高比）在 build 阶段算好传入，layout/hitTest 阶段不碰
+/// InheritedWidget —— 布局回调里建立 MediaQuery 依赖会在 iOS 真机上引发
+/// 主线程死循环（#335 卡死实测，重写原因）。
+class _MvTapPlateGate extends SingleChildRenderObjectWidget {
+  // 非 const：child（GestureDetector）持有回调，无法常量化。
+  // ignore: prefer_const_constructors_in_immutables
+  _MvTapPlateGate({
+    required this.hidden,
+    required this.screenRatio,
+    required this.onTap,
+  }) : super(
+         child: GestureDetector(
+           behavior: HitTestBehavior.opaque,
+           onTap: onTap,
+           child: const SizedBox.expand(),
+         ),
+       );
+
+  /// chewie 控件是否已隐藏（隐藏时全区域拦截，不让出底栏）。
+  final bool hidden;
+
+  /// 屏幕宽高比（w>h ? w/h : h/w），与 chewie calculateAspectRatio 口径一致。
+  final double screenRatio;
+
+  final VoidCallback onTap;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _MvTapPlateGateBox(
+        hidden: hidden,
+        screenRatio: screenRatio,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _MvTapPlateGateBox renderObject,
+  ) {
+    renderObject
+      ..hidden = hidden
+      ..screenRatio = screenRatio;
+  }
+}
+
+class _MvTapPlateGateBox extends RenderProxyBox {
+  _MvTapPlateGateBox({
+    required bool hidden,
+    required double screenRatio,
+  }) : _hidden = hidden,
+       _screenRatio = screenRatio;
+
+  bool _hidden;
+  double _screenRatio;
+
+  // 纯命中行为变化，无需重排重绘。
+  set hidden(bool value) => _hidden = value;
+  set screenRatio(double value) => _screenRatio = value;
+
+  /// chewie 底栏总高：barHeight(72) + padding(10)（全屏/非全屏同）。
+  static const double _barTotal = 82;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    if (_inChewieStrip(position)) return false;
+    return super.hitTest(result, position: position);
+  }
+
+  /// 命中点是否落在 chewie 底栏让出区（chewie 表面按屏幕宽高比在当前
+  /// Stack 尺寸内居中，底栏占其底部 [_barTotal]）。
+  bool _inChewieStrip(Offset position) {
+    if (_hidden) return false;
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0 || _screenRatio <= 0) return false;
+    double surfaceW;
+    double surfaceH;
+    if (w / h > _screenRatio) {
+      surfaceH = h;
+      surfaceW = h * _screenRatio;
+    } else {
+      surfaceW = w;
+      surfaceH = w / _screenRatio;
+    }
+    final stripTop = ((h - surfaceH) / 2 + surfaceH - _barTotal).clamp(0.0, h);
+    return position.dy >= stripTop &&
+        position.dx >= (w - surfaceW) / 2 &&
+        position.dx <= (w + surfaceW) / 2;
+  }
+}
+
