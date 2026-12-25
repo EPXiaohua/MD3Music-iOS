@@ -158,6 +158,10 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     debugLabel: 'tv/mv-btn-fullscreen',
   );
   final FocusNode _tvPipBtnFocus = FocusNode(debugLabel: 'tv/mv-btn-pip');
+  final FocusNode _tvMuteBtnFocus = FocusNode(debugLabel: 'tv/mv-btn-mute');
+
+  /// 静音前的音量（取消静音时恢复用，对齐 chewie 底栏静音键的口径）。
+  double _volumeBeforeMute = 1.0;
 
   /// 弹幕远端发送在途中：用于禁用发送按钮防连点。
   bool _danmakuSending = false;
@@ -274,6 +278,7 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
     _tvDanmakuBtnFocus.dispose();
     _tvFullscreenBtnFocus.dispose();
     _tvPipBtnFocus.dispose();
+    _tvMuteBtnFocus.dispose();
     _chewieController?.dispose();
     _controller?.dispose();
     // 恢复背景音频（仅当进入前正在播放）
@@ -661,6 +666,13 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
         autoPlay: autoPlay,
         looping: false,
         showControls: true,
+        // 关闭双击快进退：双击手势仲裁会把第二次点击吞掉（中间区域是
+        // 死区），表现为「点一下显示控件，再点不隐藏，只能等自动隐藏」。
+        // 关掉后单击立即仲裁，点击即可切换控件显隐。
+        allowDoubleTapSeek: false,
+        // 底栏静音键在竖屏小视频下与右上角按钮组视觉冲突，移除；
+        // 静音改为左上角圆形按钮（见 _buildMuteButton）。
+        allowMuting: false,
         // TV：画面中央的三个按钮（replay_10 / 播放暂停 / forward_10）一律
         // 不显示 —— 仅靠这一项只是 opacity 0，按钮仍留在树里且 IconButton
         // 自带 FocusNode，'不落焦点' 还须排除焦点（见 _buildVideoSurface）。
@@ -734,6 +746,9 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
         autoPlay: wasPlaying,
         looping: false,
         showControls: true,
+        // 同 _initVideoController：关闭双击快进退与底栏静音键
+        allowDoubleTapSeek: false,
+        allowMuting: false,
         // 同 _initVideoController：TV 隐藏中央三按钮（焦点排除见 _buildVideoSurface）
         showPlayButton: !kTvBuild,
         showOptions: false,
@@ -1108,6 +1123,33 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
                 );
               },
             ),
+          // 左上角静音按钮：样式与显隐跟随逻辑同右上角按钮组一致。
+          // 监听控制器实时反映音量/静音状态（切清晰度重建控制器后，
+          // build 重新执行会挂到新控制器上）。
+          if (_chewieController != null && _controller != null)
+            ListenableBuilder(
+              listenable: Listenable.merge([_controller!, _controlsHidden]),
+              builder: (context, _) {
+                // tv: 全屏时与右上角组一致，仅菜单键唤出后可见
+                if (kTvBuild && _isFullscreen.value && !_tvButtonsVisible) {
+                  return const SizedBox.shrink();
+                }
+                final hidden = _controlsHidden.value;
+                return Positioned(
+                  top: 12,
+                  left: 12,
+                  child: IgnorePointer(
+                    // 控件隐藏时放行手势，不挡视频的播放/暂停点击
+                    ignoring: hidden,
+                    child: AnimatedOpacity(
+                      opacity: hidden ? 0 : 1,
+                      duration: const Duration(milliseconds: 250),
+                      child: _buildMuteButton(),
+                    ),
+                  ),
+                );
+              },
+            ),
         ],
       ),
     );
@@ -1411,7 +1453,8 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
       final primary = FocusManager.instance.primaryFocus;
       if (primary == _tvDanmakuBtnFocus ||
           primary == _tvFullscreenBtnFocus ||
-          primary == _tvPipBtnFocus) {
+          primary == _tvPipBtnFocus ||
+          primary == _tvMuteBtnFocus) {
         return; // 焦点仍在组内（按钮间移动），保持唤出
       }
       setState(() => _tvButtonsVisible = false);
@@ -1448,6 +1491,45 @@ class _MvPlayerPageState extends State<MvPlayerPage> {
         child: AspectRatio(
           aspectRatio: controller.value.aspectRatio,
           child: VideoPlayer(controller),
+        ),
+      ),
+    );
+  }
+
+  /// 页内切换静音：音量 > 0 时记下当前值并置 0，恢复时还原。
+  /// 音量变化由 [_buildMuteButton] 的 ListenableBuilder 监听控制器实时反映。
+  void _toggleMute() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.volume > 0) {
+      _volumeBeforeMute = controller.value.volume;
+      controller.setVolume(0);
+    } else {
+      controller.setVolume(_volumeBeforeMute > 0 ? _volumeBeforeMute : 1.0);
+    }
+  }
+
+  /// 左上角圆形静音按钮：替代被移除的 Chewie 底栏静音键（见 allowMuting: false）。
+  /// 样式与右上角按钮组一致（半透明圆底、白色图标），并同样跟随控件显隐隐藏。
+  Widget _buildMuteButton() {
+    final controller = _controller!;
+    final muted = controller.value.volume <= 0;
+    return _tvOverlayButton(
+      debugLabel: 'tv/mv-btn-mute',
+      focusNode: _tvMuteBtnFocus,
+      onSelect: _toggleMute,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.6),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: IconButton(
+          icon: Icon(
+            muted ? Icons.volume_off : Icons.volume_up,
+            color: Colors.white,
+            size: 20,
+          ),
+          tooltip: muted ? '取消静音' : '静音',
+          onPressed: _toggleMute,
         ),
       ),
     );
