@@ -1,10 +1,5 @@
 [
   {
-    "date": "2026-09-07",
-    "stars": 296,
-    "daily_growth": 8
-  },
-  {
     "date": "2026-09-08",
     "stars": 301,
     "daily_growth": 5
@@ -448,5 +443,10 @@
     "date": "2026-12-27",
     "stars": 1901,
     "daily_growth": 10
+  },
+  {
+    "date": "2026-12-28",
+    "stars": 1910,
+    "daily_growth": 9
   }
 ]
